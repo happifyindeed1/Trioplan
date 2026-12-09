@@ -4,6 +4,7 @@ export const maxDuration = 30;
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
+  'Cache-Control': 'no-store',
 };
 
 async function readLimitedText(request: Request, maxBytes: number): Promise<{ tooLarge: boolean; text: string }> {
