@@ -1,12 +1,16 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { AgentRunResult, ChecklistItem } from '../types/planner';
-import { computePlanMetrics, parseTimeToMinutes } from '../validators/planValidator';
+import type { AgentRunResult, ChecklistItem, EventPlan } from '../types/planner';
+import { computePlanMetrics, parseTimeToMinutes, validatePlan } from '../validators/planValidator';
+import { generateIcsContent } from '../utils/exportIcs';
 import { downloadTextFile, exportFileName, planToJson, planToMarkdown } from '../utils/exportPlan';
-import { FOCUS_RING, formatMoney } from '../utils/format';
+import { FOCUS_RING, formatMoney, formatMoneyPlain } from '../utils/format';
 
 interface PlanWorkspaceProps {
   result: AgentRunResult;
+  running?: boolean;
   onToggleChecklist: (itemId: string, completed: boolean) => void;
+  onUpdateBudgetCost?: (itemIndex: number, newCost: number) => void;
+  onAskDevilsAdvocate?: (scenario: string) => void;
 }
 
 type TabId = 'schedule' | 'budget' | 'checklist';
@@ -23,6 +27,17 @@ const PHASES: { key: ChecklistItem['phase']; label: string }[] = [
   { key: 'post-event', label: 'Post-event' },
 ];
 
+const CATEGORY_COLORS = [
+  'bg-teal-800',
+  'bg-teal-600',
+  'bg-teal-400',
+  'bg-cyan-700',
+  'bg-slate-700',
+  'bg-slate-500',
+  'bg-emerald-700',
+  'bg-slate-400',
+] as const;
+
 function Kpi({ label, value, tone }: { label: string; value: string; tone?: 'good' | 'bad' }) {
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -38,8 +53,16 @@ function Kpi({ label, value, tone }: { label: string; value: string; tone?: 'goo
   );
 }
 
-export function PlanWorkspace({ result, onToggleChecklist }: PlanWorkspaceProps) {
+export function PlanWorkspace({
+  result,
+  running = false,
+  onToggleChecklist,
+  onUpdateBudgetCost,
+  onAskDevilsAdvocate,
+}: PlanWorkspaceProps) {
   const [tab, setTab] = useState<TabId>('schedule');
+  const [localEdit, setLocalEdit] = useState<{ plan: EventPlan; costs: Record<number, number> } | null>(null);
+  const [editingCell, setEditingCell] = useState<{ plan: EventPlan; rowKey: string; raw: string } | null>(null);
   const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
     schedule: null,
     budget: null,
@@ -47,13 +70,65 @@ export function PlanWorkspace({ result, onToggleChecklist }: PlanWorkspaceProps)
   });
   const { input, finalPlan } = result;
   const cur = input.currency;
-  const metrics = useMemo(() => computePlanMetrics(finalPlan, input), [finalPlan, input]);
+
+  const effectivePlan = useMemo(() => {
+    if (!onUpdateBudgetCost && localEdit && localEdit.plan === finalPlan) {
+      return {
+        ...finalPlan,
+        budgetSplit: finalPlan.budgetSplit.map((b, idx) =>
+          idx in localEdit.costs ? { ...b, estimatedCost: localEdit.costs[idx] } : b
+        ),
+      };
+    }
+    return finalPlan;
+  }, [finalPlan, localEdit, onUpdateBudgetCost]);
+
+  const metrics = useMemo(() => computePlanMetrics(effectivePlan, input), [effectivePlan, input]);
+  const liveIssues = useMemo(() => validatePlan(effectivePlan, input), [effectivePlan, input]);
+  const effectiveResult = useMemo(
+    () => ({
+      ...result,
+      finalPlan: effectivePlan,
+      deterministicIssuesFinal: liveIssues,
+    }),
+    [result, effectivePlan, liveIssues]
+  );
+
+  const budgetOverflowIssue = liveIssues.find((i) => i.id === 'budget_overflow');
+  const invalidCostIssue = liveIssues.find((i) => i.id === 'invalid_cost');
+
+  const categoryBreakdown = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const row of effectivePlan.budgetSplit) {
+      if (typeof row.estimatedCost !== 'number' || !Number.isFinite(row.estimatedCost) || row.estimatedCost <= 0) {
+        continue;
+      }
+      const category = row.category.trim() || 'Uncategorized';
+      totals.set(category, (totals.get(category) ?? 0) + row.estimatedCost);
+    }
+    const entries = [...totals.entries()].sort((a, b) => b[1] - a[1]);
+    const totalPositive = entries.reduce((sum, [, amount]) => sum + amount, 0);
+    return entries.map(([category, amount], idx) => ({
+      category,
+      amount,
+      sharePercent: totalPositive > 0 ? Math.round((amount / totalPositive) * 1000) / 10 : 0,
+      colorClass: CATEGORY_COLORS[idx % CATEGORY_COLORS.length],
+    }));
+  }, [effectivePlan.budgetSplit]);
+
+  const breakdownAriaLabel =
+    categoryBreakdown.length === 0
+      ? 'Category breakdown: no positive costs allocated'
+      : `Category breakdown: ${categoryBreakdown
+          .map((c) => `${c.category} ${Math.round(c.sharePercent)}%`)
+          .join(', ')}`;
+
   const util = Math.max(0, Math.min(100, Math.round(metrics.utilizationPercent)));
   const over = metrics.remainingBudget < 0;
 
   const sortedSchedule = useMemo(
     () =>
-      finalPlan.schedule
+      effectivePlan.schedule
         .map((item, idx) => ({
           item,
           idx,
@@ -69,30 +144,30 @@ export function PlanWorkspace({ result, onToggleChecklist }: PlanWorkspaceProps)
           return a.idx - b.idx;
         })
         .map((entry) => entry.item),
-    [finalPlan.schedule]
+    [effectivePlan.schedule]
   );
 
   const checklistGroups = useMemo(() => {
     const knownPhases = new Set<string>(PHASES.map((p) => p.key));
     const groups: { key: string; label: string; items: ChecklistItem[] }[] = [];
     for (const phase of PHASES) {
-      const items = finalPlan.checklist.filter((c) => c.phase === phase.key);
+      const items = effectivePlan.checklist.filter((c) => c.phase === phase.key);
       if (items.length > 0) groups.push({ key: phase.key, label: phase.label, items });
     }
-    const otherItems = finalPlan.checklist.filter((c) => !knownPhases.has(c.phase));
+    const otherItems = effectivePlan.checklist.filter((c) => !knownPhases.has(c.phase));
     if (otherItems.length > 0) {
       groups.push({ key: 'other', label: 'Other', items: otherItems });
     }
     return groups;
-  }, [finalPlan.checklist]);
+  }, [effectivePlan.checklist]);
 
-  const done = finalPlan.checklist.filter((c) => c.completed).length;
-  const totalTasks = finalPlan.checklist.length;
+  const done = effectivePlan.checklist.filter((c) => c.completed).length;
+  const totalTasks = effectivePlan.checklist.length;
   const donePct = totalTasks === 0 ? 0 : Math.round((done / totalTasks) * 100);
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
     const idx = TABS.findIndex((t) => t.id === tab);
-    let next = idx;
+    let next: number;
     if (e.key === 'ArrowRight') next = (idx + 1) % TABS.length;
     else if (e.key === 'ArrowLeft') next = (idx - 1 + TABS.length) % TABS.length;
     else if (e.key === 'Home') next = 0;
@@ -121,16 +196,37 @@ export function PlanWorkspace({ result, onToggleChecklist }: PlanWorkspaceProps)
           <button
             type="button"
             className={action}
-            onClick={() => downloadTextFile(exportFileName(result, 'md'), planToMarkdown(result), 'text/markdown')}
+            onClick={() =>
+              downloadTextFile(
+                exportFileName(effectiveResult, 'md'),
+                planToMarkdown(effectiveResult),
+                'text/markdown'
+              )
+            }
           >
             Export Markdown (.md)
           </button>
           <button
             type="button"
             className={action}
-            onClick={() => downloadTextFile(exportFileName(result, 'json'), planToJson(result), 'application/json')}
+            onClick={() =>
+              downloadTextFile(exportFileName(effectiveResult, 'json'), planToJson(effectiveResult), 'application/json')
+            }
           >
             Export JSON (.json)
+          </button>
+          <button
+            type="button"
+            className={action}
+            onClick={() =>
+              downloadTextFile(
+                exportFileName(effectiveResult, 'ics'),
+                generateIcsContent(effectivePlan, input),
+                'text/calendar'
+              )
+            }
+          >
+            Download Calendar (.ics)
           </button>
           <button type="button" className={action} onClick={() => window.print()}>
             Print / Save PDF
@@ -234,54 +330,177 @@ export function PlanWorkspace({ result, onToggleChecklist }: PlanWorkspaceProps)
         className={`pt-4 ${FOCUS_RING}`}
       >
         <h3 className="hidden text-base font-semibold print:block">Budget Split</h3>
-        {finalPlan.budgetSplit.length === 0 ? (
+        {effectivePlan.budgetSplit.length === 0 ? (
           <p className="text-sm text-slate-600">No budget line items in this plan.</p>
         ) : (
-          <div className="overflow-x-auto print:overflow-visible">
-            <table className="w-full min-w-[640px] text-left text-sm print:min-w-0">
-              <caption className="sr-only">Budget split by category and item</caption>
-              <thead>
-                <tr className="border-b border-slate-300 text-slate-700">
-                  <th scope="col" className="py-2 pr-3 font-semibold">Category</th>
-                  <th scope="col" className="py-2 pr-3 font-semibold">Item</th>
-                  <th scope="col" className="py-2 pr-3 font-semibold">Priority</th>
-                  <th scope="col" className="py-2 pr-3 font-semibold">Rationale</th>
-                  <th scope="col" className="py-2 text-right font-semibold">Cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                {finalPlan.budgetSplit.map((b, idx) => (
-                  <tr key={`${b.id}-${idx}`} className="border-b border-slate-200 align-top">
-                    <td className="py-2 pr-3 text-slate-900">{b.category}</td>
-                    <td className="py-2 pr-3 text-slate-900">{b.item}</td>
-                    <td className="py-2 pr-3">
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-xs font-medium ${
-                          b.priority === 'essential'
-                            ? 'border-teal-700 bg-teal-50 text-teal-900'
-                            : 'border-slate-400 bg-slate-50 text-slate-800'
-                        }`}
-                      >
-                        {b.priority}
-                      </span>
-                    </td>
-                    <td className="py-2 pr-3 text-slate-700">{b.rationale}</td>
-                    <td className="py-2 text-right tabular-nums text-slate-900">
-                      {formatMoney(b.estimatedCost, cur)}
-                    </td>
-                  </tr>
+          <>
+            {budgetOverflowIssue && (
+              <div
+                role="alert"
+                className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-700 bg-red-50 p-4 text-sm text-red-900 print:hidden"
+              >
+                <p>
+                  <strong>Budget overflow:</strong> {budgetOverflowIssue.message}
+                </p>
+                <button
+                  type="button"
+                  disabled={running || !onAskDevilsAdvocate}
+                  onClick={() => {
+                    setEditingCell(null);
+                    const overflowScenario = `Budget overflow after user edits: allocated ${formatMoneyPlain(
+                      metrics.totalAllocated,
+                      cur
+                    )} exceeds the ${formatMoneyPlain(input.budget, cur)} budget by ${formatMoneyPlain(
+                      Math.abs(metrics.remainingBudget),
+                      cur
+                    )}. Rebalance or trim flexible items so total estimatedCost is at most ${formatMoneyPlain(
+                      input.budget,
+                      cur
+                    )}.`;
+                    onAskDevilsAdvocate?.(overflowScenario);
+                  }}
+                  className={`rounded-md bg-red-800 px-3 py-1.5 font-semibold text-white hover:bg-red-900 disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS_RING}`}
+                >
+                  Ask Devil&apos;s Advocate to Fix
+                </button>
+              </div>
+            )}
+
+            {invalidCostIssue && (
+              <div
+                role="alert"
+                className="mb-4 rounded-lg border border-red-700 bg-red-50 p-3 text-sm text-red-900 print:hidden"
+              >
+                <strong>Invalid cost:</strong> {invalidCostIssue.message}
+              </div>
+            )}
+
+            <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">Category breakdown</h3>
+                <span className="text-xs font-medium text-slate-600">
+                  Total allocated: {formatMoney(metrics.totalAllocated, cur)}
+                </span>
+              </div>
+              <div
+                role="img"
+                aria-label={breakdownAriaLabel}
+                className="mt-2 flex h-3.5 w-full overflow-hidden rounded-full bg-slate-200"
+              >
+                {categoryBreakdown.map((cat) => (
+                  <div
+                    key={cat.category}
+                    className={`h-full ${cat.colorClass} border-r border-white last:border-r-0`}
+                    style={{ width: `${cat.sharePercent}%` }}
+                    title={`${cat.category}: ${formatMoney(cat.amount, cur)} (${Math.round(cat.sharePercent)}%)`}
+                  />
                 ))}
-              </tbody>
-              <tfoot>
-                <tr className="font-bold text-slate-900">
-                  <th scope="row" colSpan={4} className="py-3 pr-3 text-left">
-                    Total
-                  </th>
-                  <td className="py-3 text-right tabular-nums">{formatMoney(metrics.totalAllocated, cur)}</td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
+              </div>
+              {categoryBreakdown.length > 0 && (
+                <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-slate-700">
+                  {categoryBreakdown.map((cat) => (
+                    <li key={cat.category} className="flex items-center gap-1.5">
+                      <span className={`inline-block h-2.5 w-2.5 rounded-full ${cat.colorClass}`} aria-hidden="true" />
+                      <span className="font-medium text-slate-900">{cat.category}</span>
+                      <span>
+                        {formatMoney(cat.amount, cur)} ({Math.round(cat.sharePercent)}%)
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="overflow-x-auto print:overflow-visible">
+              <table className="w-full min-w-[640px] text-left text-sm print:min-w-0">
+                <caption className="sr-only">Budget split by category and item</caption>
+                <thead>
+                  <tr className="border-b border-slate-300 text-slate-700">
+                    <th scope="col" className="py-2 pr-3 font-semibold">Category</th>
+                    <th scope="col" className="py-2 pr-3 font-semibold">Item</th>
+                    <th scope="col" className="py-2 pr-3 font-semibold">Priority</th>
+                    <th scope="col" className="py-2 pr-3 font-semibold">Rationale</th>
+                    <th scope="col" className="py-2 text-right font-semibold">Cost</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {effectivePlan.budgetSplit.map((b, idx) => {
+                    const rowKey = `${b.id}-${idx}`;
+                    const costInputId = `budget-cost-${idx}-${b.id}`;
+                    const isEditing =
+                      editingCell !== null && editingCell.plan === finalPlan && editingCell.rowKey === rowKey;
+                    const displayValue = isEditing ? editingCell.raw : String(b.estimatedCost);
+                    const isInvalidCost =
+                      typeof b.estimatedCost !== 'number' || !Number.isFinite(b.estimatedCost) || b.estimatedCost <= 0;
+
+                    return (
+                      <tr key={rowKey} className="border-b border-slate-200 align-top">
+                        <td className="py-2 pr-3 text-slate-900">{b.category}</td>
+                        <td className="py-2 pr-3 text-slate-900">{b.item}</td>
+                        <td className="py-2 pr-3">
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-xs font-medium ${
+                              b.priority === 'essential'
+                                ? 'border-teal-700 bg-teal-50 text-teal-900'
+                                : 'border-slate-400 bg-slate-50 text-slate-800'
+                            }`}
+                          >
+                            {b.priority}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-3 text-slate-700">{b.rationale}</td>
+                        <td className="py-2 text-right tabular-nums text-slate-900">
+                          <label htmlFor={costInputId} className="sr-only">
+                            Estimated cost for {b.item} ({cur})
+                          </label>
+                          <input
+                            id={costInputId}
+                            type="number"
+                            inputMode="decimal"
+                            min={0}
+                            step={100}
+                            disabled={running}
+                            value={displayValue}
+                            aria-invalid={isInvalidCost}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setEditingCell({ plan: finalPlan, rowKey, raw });
+                              const parsed = raw.trim() === '' ? 0 : Number(raw);
+                              const nextCost = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+                              if (onUpdateBudgetCost) {
+                                onUpdateBudgetCost(idx, nextCost);
+                              } else {
+                                setLocalEdit((prev) => ({
+                                  plan: finalPlan,
+                                  costs: {
+                                    ...(prev && prev.plan === finalPlan ? prev.costs : {}),
+                                    [idx]: nextCost,
+                                  },
+                                }));
+                              }
+                            }}
+                            onBlur={() => setEditingCell(null)}
+                            className={`w-28 rounded-md border bg-white px-2 py-1 text-right text-sm tabular-nums text-slate-900 disabled:cursor-not-allowed disabled:opacity-60 print:hidden ${
+                              isInvalidCost ? 'border-red-700' : 'border-slate-300'
+                            } ${FOCUS_RING}`}
+                          />
+                          <span className="hidden print:inline">{formatMoney(b.estimatedCost, cur)}</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="font-bold text-slate-900">
+                    <th scope="row" colSpan={4} className="py-3 pr-3 text-left">
+                      Total
+                    </th>
+                    <td className="py-3 text-right tabular-nums">{formatMoney(metrics.totalAllocated, cur)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </>
         )}
       </div>
 

@@ -162,7 +162,13 @@ function PlanColumn({
 export function AuditDiffPanel({ result }: AuditDiffPanelProps) {
   const [compare, setCompare] = useState(false);
   const [flawsOpen, setFlawsOpen] = useState(false);
+  const [showAllChanges, setShowAllChanges] = useState(false);
   const { audit1, finalAudit, deterministicIssuesDraft1, deterministicIssuesFinal } = result;
+
+  const totalChanges = result.changesMade.length;
+  const hasMoreChanges = totalChanges > 5;
+  const visibleChanges =
+    showAllChanges || !hasMoreChanges ? result.changesMade : result.changesMade.slice(-5);
 
   const draftCount = deterministicIssuesDraft1.length + audit1.issuesFound.length;
   const remaining = deterministicIssuesFinal.length + finalAudit.issuesFound.length;
@@ -195,14 +201,27 @@ export function AuditDiffPanel({ result }: AuditDiffPanelProps) {
       <p className="mt-3 text-sm text-slate-700">{finalAudit.verdict}</p>
 
       <h3 className="mt-5 text-sm font-semibold text-slate-900">Changes made</h3>
-      {result.changesMade.length === 0 ? (
+      {totalChanges === 0 ? (
         <p className="mt-1 text-sm text-slate-600">No changes were required.</p>
       ) : (
-        <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-800">
-          {result.changesMade.map((c, i) => (
-            <li key={i}>{c}</li>
-          ))}
-        </ul>
+        <>
+          <ul id="changes-made-list" className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-800">
+            {visibleChanges.map((c, i) => (
+              <li key={i}>{c}</li>
+            ))}
+          </ul>
+          {hasMoreChanges && (
+            <button
+              type="button"
+              onClick={() => setShowAllChanges((v) => !v)}
+              aria-expanded={showAllChanges}
+              aria-controls="changes-made-list"
+              className={`mt-2 rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-900 hover:bg-slate-50 ${FOCUS_RING}`}
+            >
+              {showAllChanges ? 'Show fewer' : `Show all ${totalChanges} changes`}
+            </button>
+          )}
+        </>
       )}
 
       <div className="mt-4">

@@ -1,4 +1,4 @@
-import type { AgentRunResult } from '../types/planner';
+import type { AgentRunResult, DeterministicIssue, EventPlan } from '../types/planner';
 
 export const STORAGE_KEY = 'trioplan.savedPlans.v1';
 export const MAX_SAVED_PLANS = 10;
@@ -153,6 +153,30 @@ export function updateChecklistItem(id: string, itemId: string, completed: boole
                 c.id === itemId ? { ...c, completed } : c
               ),
             },
+          },
+        }
+      : r
+  );
+  return persist(next);
+}
+
+/** Updates a saved run's finalPlan and deterministicIssuesFinal after inline user edits. */
+export function updateSavedFinalPlan(
+  id: string,
+  finalPlan: EventPlan,
+  deterministicIssuesFinal: DeterministicIssue[]
+): boolean {
+  const runs = loadSavedRuns();
+  const target = runs.find((r) => r.id === id);
+  if (!target) return false;
+  const next = runs.map((r) =>
+    r.id === id
+      ? {
+          ...r,
+          result: {
+            ...r.result,
+            finalPlan,
+            deterministicIssuesFinal,
           },
         }
       : r

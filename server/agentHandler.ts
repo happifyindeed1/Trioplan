@@ -221,7 +221,32 @@ export async function handleAgentRequest(
         },
       };
     }
-    payloadToUse = { ...rawPayload, chaosScenario: sanitizedScenario };
+    payloadToUse = { ...payloadToUse, chaosScenario: sanitizedScenario };
+  }
+
+  if (rawPayload && 'isVerification' in rawPayload && rawPayload.isVerification !== undefined) {
+    if (typeof rawPayload.isVerification !== 'boolean') {
+      return {
+        status: 400,
+        body: { ok: false, error: 'isVerification must be a boolean.' },
+      };
+    }
+    payloadToUse = { ...payloadToUse, isVerification: rawPayload.isVerification };
+  }
+
+  if (rawPayload && 'round' in rawPayload && rawPayload.round !== undefined) {
+    if (
+      typeof rawPayload.round !== 'number' ||
+      !Number.isInteger(rawPayload.round) ||
+      rawPayload.round < 1 ||
+      rawPayload.round > 10
+    ) {
+      return {
+        status: 400,
+        body: { ok: false, error: 'round must be an integer between 1 and 10.' },
+      };
+    }
+    payloadToUse = { ...payloadToUse, round: rawPayload.round };
   }
 
   const apiKey = (env.apiKey ?? process.env.GEMINI_API_KEY ?? '').trim();

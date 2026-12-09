@@ -1,8 +1,8 @@
 # TrioPlan — The Agent Trio AI Event Planner
 
-[Live Demo](YOUR_VERCEL_URL)
+[Live Demo](https://trioplan.vercel.app/)
 
-![TrioPlan Demo](./docs/screenshot.png)
+![TrioPlan Demo](./image.png)
 
 Single-shot AI event planners routinely hallucinate numbers, blow past the user's budget, create overlapping schedules, and omit critical operational steps. **TrioPlan** solves this by replacing a single prompt with an adversarial 3-agent pipeline backed by deterministic code validation:
 
@@ -48,8 +48,9 @@ flowchart TD
 - **Glass-Box War Room:** Live streaming pipeline stepper (`Mastermind`, `Workhorse`, `Math & Clash Validator`, `Devil's Advocate`) with an `aria-live="polite"` timestamped activity log.
 - **Caught by Devil's Advocate Before/After Diff:** Displays risk score, revisions used, Draft 1 flaws caught, itemized `changesMade`, and a side-by-side Draft 1 vs. Final Verified Plan diff highlight.
 - **Deterministic Budget & Schedule Audit:** Pure TypeScript checks guarantee math and timeline integrity independently of LLM self-reporting.
+- **Visual Budget Bar & Live Re-Audit:** The Budget Split tab renders an accessible horizontal category breakdown bar and lets you edit any item's `estimatedCost` inline—automatically re-running `computePlanMetrics` and `validatePlan` and surfacing an overflow banner with a one-click **"Ask Devil's Advocate to Fix"** button.
 - **Chaos Mode Stress-Testing:** Inject one-click disruptions (`Cut Budget by 20%`, `+30% Extra Guests`, `Chief Guest Delayed 45m`) or custom scenarios to adapt and re-audit the verified plan live.
-- **Export & Local Persistence:** Export verified plans as Markdown (`.md`), full JSON (`.json`), or print-ready PDF (`window.print()`), with up to 10 latest runs persisted in `localStorage` including interactive checklist state.
+- **Export & Local Persistence:** Export verified plans as Markdown (`.md`), full JSON (`.json`), RFC 5545 Calendar (`.ics`), or print-ready PDF (`window.print()`), with up to 10 latest runs persisted in `localStorage` including interactive checklist state.
 - **WCAG AA Accessibility:** Skip link, semantic landmarks (`header`, `main`, `footer`), `<label htmlFor>` + `aria-describedby` on all inputs, keyboard-navigable WAI-ARIA tabs (`ArrowLeft`, `ArrowRight`, `Home`, `End`), reduced-motion support, and visible focus rings.
 - **Resilient Free-Tier Model Fallback:** Automatically retries HTTP `429`/`503` responses with a 500ms backoff across `[primaryModel, 'gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']` (deduplicated, max 2 fallback hops, 12s per attempt, 27s total timeout budget within Vercel's 30s limit).
 
@@ -91,10 +92,11 @@ Vite serves the React frontend and mounts `/api/agent` locally via the `trioplan
 
 ## Verification & Tests
 
-Run strict TypeScript checking, the Vitest unit test suite, and the production build:
+Run strict TypeScript checking, ESLint (`--max-warnings 0`), the Vitest unit & UI/a11y test suite (55 tests across 6 files), and the production build:
 
 ```bash
 npm run typecheck
+npm run lint
 npm test
 npm run build
 ```
@@ -105,6 +107,7 @@ Test suites in `src/tests/`:
 - `orchestrator.test.ts` — Bounded revision loop (`MAX_REVISIONS = 2`), deterministic critical override gate, Chaos Mode, and error propagation.
 - `agentHandler.test.ts` — Method/size guards, missing key safety, `x-goog-api-key` header enforcement, secret redaction, 503/429 fallback retries, and server-side `chaosScenario` sanitization.
 - `exportAndStorage.test.ts` — Markdown/JSON export formatting and `localStorage` persistence/quota handling.
+- `uiAndIcs.test.tsx` — RFC 5545 `.ics` calendar generation, semantic landmarks & skip link, quick-fill presets, accessible form validation alerts, keyboard tab navigation, category breakdown bar, and live inline budget re-auditing.
 
 ---
 

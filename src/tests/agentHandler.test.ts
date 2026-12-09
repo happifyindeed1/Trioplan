@@ -391,4 +391,52 @@ describe('agentHandler', () => {
     expect(badRes.status).toBe(400);
     expect(badRes.body.ok).toBe(false);
   });
+
+  it('forwards sanitized chaosScenario and verification calibration to devils_advocate prompts', async () => {
+    let sentBody = '';
+    const mockFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sentBody = String(init?.body ?? '');
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: '{"approved":true,"riskScore":20,"verdict":"Mitigated.","issuesFound":[],"strengths":["Covered"]}',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    });
+
+    const res = await handleAgentRequest(
+      {
+        method: 'POST',
+        rawBody: JSON.stringify({
+          action: 'devils_advocate',
+          input: validInput,
+          payload: {
+            plan: { schedule: [], budgetSplit: [], checklist: [], summary: 'ok' },
+            deterministicIssues: [],
+            chaosScenario: '  Cut budget by 20%  ',
+            isVerification: true,
+            round: 2,
+          },
+        }),
+      },
+      { apiKey: 'test-key-123456' },
+      mockFetch
+    );
+
+    expect(res.status).toBe(200);
+    expect(sentBody).toContain('Cut budget by 20%');
+    expect(sentBody).toContain('10-35');
+    expect(sentBody).toContain('mitigates');
+    expect(sentBody).toContain('Verification / Post-Revision Round (Round 2)');
+  });
 });

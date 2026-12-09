@@ -8,7 +8,15 @@ import { WarRoom } from './components/WarRoom';
 import { AuditDiffPanel } from './components/AuditDiffPanel';
 import { PlanWorkspace } from './components/PlanWorkspace';
 import { FOCUS_RING } from './utils/format';
-import { deleteRun, loadSavedRuns, saveRun, updateChecklistItem, type SavedRun } from './utils/storage';
+import {
+  deleteRun,
+  loadSavedRuns,
+  saveRun,
+  updateChecklistItem,
+  updateSavedFinalPlan,
+  type SavedRun,
+} from './utils/storage';
+import { validatePlan } from './validators/planValidator';
 
 export function App() {
   const [saved, setSaved] = useState<SavedRun[]>(() => loadSavedRuns());
@@ -129,6 +137,28 @@ export function App() {
     }
   };
 
+  const updateBudgetCost = (itemIndex: number, newCost: number) => {
+    if (!result || runningRef.current) return;
+    if (itemIndex < 0 || itemIndex >= result.finalPlan.budgetSplit.length) return;
+    const sanitizedCost = Number.isFinite(newCost) && newCost >= 0 ? newCost : 0;
+    const nextFinalPlan = {
+      ...result.finalPlan,
+      budgetSplit: result.finalPlan.budgetSplit.map((item, idx) =>
+        idx === itemIndex ? { ...item, estimatedCost: sanitizedCost } : item
+      ),
+    };
+    const nextIssues = validatePlan(nextFinalPlan, result.input);
+    setResult({
+      ...result,
+      finalPlan: nextFinalPlan,
+      deterministicIssuesFinal: nextIssues,
+    });
+    if (activeId) {
+      updateSavedFinalPlan(activeId, nextFinalPlan, nextIssues);
+      refreshSaved();
+    }
+  };
+
   const openSaved = (run: SavedRun) => {
     if (runningRef.current) return;
     setResult(run.result);
@@ -196,7 +226,10 @@ export function App() {
               <PlanWorkspace
                 key={`workspace-${planSessionKey}`}
                 result={result}
+                running={running}
                 onToggleChecklist={toggleChecklist}
+                onUpdateBudgetCost={updateBudgetCost}
+                onAskDevilsAdvocate={(scenario) => void chaos(scenario)}
               />
             ) : (
               !running && (

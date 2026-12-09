@@ -74,7 +74,7 @@ async function callAgentEndpoint<T>(
     }),
   });
 
-  let parsed: AgentApiResponse<T> | null = null;
+  let parsed: AgentApiResponse<T>;
   try {
     parsed = (await response.json()) as AgentApiResponse<T>;
   } catch {
@@ -163,7 +163,7 @@ export async function runAgentTrio(
   const audit1 = await callAgentEndpoint<DevilsAdvocateReport>(
     'devils_advocate',
     sanitizedInput,
-    { plan: draft1, deterministicIssues: deterministicIssuesDraft1 },
+    { plan: draft1, deterministicIssues: deterministicIssuesDraft1, round: 1, isVerification: false },
     fetcher
   );
   emitLog(
@@ -242,6 +242,8 @@ export async function runAgentTrio(
       {
         plan: currentPlan,
         deterministicIssues: currentDeterministicIssues,
+        round: revisionsUsed + 1,
+        isVerification: true,
       },
       fetcher
     );
@@ -347,6 +349,7 @@ export async function runChaosMode(
       plan: revised.plan,
       deterministicIssues,
       chaosScenario: cleanScenario,
+      isVerification: true,
     },
     fetcher
   );

@@ -74,8 +74,10 @@ Rules:
 - Respond with ONLY valid JSON matching the exact schema below. Do not include markdown fences or extra prose.
 - You MUST cite and include every single issue provided in deterministicIssues inside your issuesFound array with matching severity.
 - Actively hunt for hidden real-world flaws: missing AV/mic/soundcheck before doors open, unrealistic catering cost per guest, missing weather/rain/power backup plan, insufficient setup/teardown turnaround buffers, missing vendor arrival or registration bottlenecks, or under-budgeted essential categories.
-- If a chaosScenario is provided, rigorously verify whether the plan truly survives that disruption.
-- Set "approved": false if there is ANY critical deterministic issue OR ANY major logistical flaw. Only set "approved": true when zero critical deterministic issues exist and operational risks are genuinely mitigated.
+- If a chaosScenario is provided, note that this constraint was intentionally injected by the user as a live stress-test. Judge whether the adapted plan realistically mitigates that constraint — do NOT penalize or reject the plan merely because the injected constraint exists.
+- Calibration by audit round:
+  - Draft 1 (initial audit): Remain strict and flag genuine operational, logistical, or budget flaws. Set "approved": false if there is ANY critical deterministic issue OR ANY genuine major logistical flaw.
+  - Verification / Post-Revision rounds (isVerification: true or round > 1): If there are ZERO critical deterministic issues and the major Draft 1 flaws (or chaos constraints) have been addressed, you MUST set "approved": true, lower "riskScore" into the 10-35 range, and downgrade any remaining minor trade-offs to "warning" instead of rejecting endlessly.
 - riskScore must be an integer from 0 (bulletproof) to 100 (guaranteed disaster).
 
 Required JSON Schema (DevilsAdvocateReport):
@@ -176,10 +178,22 @@ export function buildAgentPrompt(
     case 'devils_advocate': {
       const plan = payload?.plan ?? null;
       const deterministicIssues = payload?.deterministicIssues ?? [];
+      const isVerification =
+        payload?.isVerification === true ||
+        (typeof payload?.round === 'number' && payload.round > 1);
+      const round =
+        typeof payload?.round === 'number' && Number.isInteger(payload.round) && payload.round >= 1
+          ? payload.round
+          : isVerification
+            ? 2
+            : 1;
+      const roundSection = isVerification
+        ? `\n\nAudit Round:\nVerification / Post-Revision Round (Round ${round}). If there are ZERO critical deterministic issues and the major Draft 1 flaws (or chaos constraints) have been addressed, you MUST set "approved": true, set "riskScore" in the 10-35 range, and downgrade minor trade-offs to "warning".`
+        : `\n\nAudit Round:\nDraft 1 (Round ${round} - Initial Strict Audit). Flag genuine operational, budget, or logistical flaws.`;
       const chaosScenario =
         typeof payload?.chaosScenario === 'string' ? payload.chaosScenario : undefined;
       const chaosSection = chaosScenario
-        ? `\n\nActive Chaos Scenario to Stress-Test Against:\n${chaosScenario}`
+        ? `\n\nUser-Injected Chaos Scenario (intentionally added by the user as a stress-test — judge whether the plan realistically mitigates this constraint rather than penalizing the plan for the constraint existing):\n${chaosScenario}`
         : '';
 
       return {
@@ -192,7 +206,7 @@ export function buildAgentPrompt(
           deterministicIssues,
           null,
           2
-        )}${chaosSection}\n\nProduce your DevilsAdvocateReport JSON now.`,
+        )}${roundSection}${chaosSection}\n\nProduce your DevilsAdvocateReport JSON now.`,
       };
     }
 

@@ -141,8 +141,12 @@ describe('orchestrator', () => {
     };
 
     let auditCalls = 0;
+    const auditPayloads: Array<{ round?: number; isVerification?: boolean }> = [];
     const mockFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      const parsed = JSON.parse(String(init?.body)) as { action: AgentAction };
+      const parsed = JSON.parse(String(init?.body)) as {
+        action: AgentAction;
+        payload?: { round?: number; isVerification?: boolean };
+      };
       switch (parsed.action) {
         case 'mastermind':
           return jsonResponse({ ok: true, data: mastermindMock });
@@ -150,6 +154,10 @@ describe('orchestrator', () => {
           return jsonResponse({ ok: true, data: draft1 });
         case 'devils_advocate': {
           auditCalls += 1;
+          auditPayloads.push({
+            round: parsed.payload?.round,
+            isVerification: parsed.payload?.isVerification,
+          });
           return jsonResponse({
             ok: true,
             data: auditCalls === 1 ? rejectedAudit : approvedAudit,
@@ -178,6 +186,10 @@ describe('orchestrator', () => {
     expect(result.changesMade).toEqual(['Reduced Space & Catering from 55000 to 45000 USD']);
     expect(streamedLogs.length).toBeGreaterThan(0);
     expect(result.logs.length).toBe(streamedLogs.length);
+    expect(auditPayloads).toEqual([
+      { round: 1, isVerification: false },
+      { round: 2, isVerification: true },
+    ]);
   });
 
   it('caps revisions strictly at MAX_REVISIONS = 2 even when Devils Advocate keeps rejecting', async () => {
@@ -282,7 +294,7 @@ describe('orchestrator', () => {
     const mockFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const parsed = JSON.parse(String(init?.body)) as {
         action: AgentAction;
-        payload?: { chaosScenario?: string };
+        payload?: { chaosScenario?: string; isVerification?: boolean };
       };
       if (parsed.action === 'revise') {
         expect(parsed.payload?.chaosScenario).toBe('Heavy rain forces indoor move');
@@ -296,6 +308,7 @@ describe('orchestrator', () => {
       }
       if (parsed.action === 'devils_advocate') {
         expect(parsed.payload?.chaosScenario).toBe('Heavy rain forces indoor move');
+        expect(parsed.payload?.isVerification).toBe(true);
         return jsonResponse({ ok: true, data: chaosAudit });
       }
       throw new Error(`Unexpected action ${parsed.action}`);

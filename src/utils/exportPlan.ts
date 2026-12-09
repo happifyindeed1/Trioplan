@@ -102,7 +102,7 @@ export function planToJson(result: AgentRunResult): string {
   return JSON.stringify(result, null, 2);
 }
 
-export function exportFileName(result: AgentRunResult, ext: 'md' | 'json'): string {
+export function exportFileName(result: AgentRunResult, ext: 'md' | 'json' | 'ics'): string {
   const slug =
     result.input.eventType
       .toLowerCase()
