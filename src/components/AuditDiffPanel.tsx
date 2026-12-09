@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { MAX_VISIBLE_CHANGES_DEFAULT, RISK_SCORE_GOOD_THRESHOLD } from '../constants/config';
 import type {
   AgentRunResult,
   BudgetItem,
@@ -8,7 +9,8 @@ import type {
 } from '../types/planner';
 import { FOCUS_RING, formatMoney } from '../utils/format';
 
-interface AuditDiffPanelProps {
+/** Props for the {@link AuditDiffPanel} component. */
+export interface AuditDiffPanelProps {
   result: AgentRunResult;
 }
 
@@ -159,6 +161,9 @@ function PlanColumn({
   );
 }
 
+/**
+ * Displays Devil's Advocate audit metrics, Draft 1 flaws caught, itemized changes, and side-by-side plan diff.
+ */
 export function AuditDiffPanel({ result }: AuditDiffPanelProps) {
   const [compare, setCompare] = useState(false);
   const [flawsOpen, setFlawsOpen] = useState(false);
@@ -166,9 +171,11 @@ export function AuditDiffPanel({ result }: AuditDiffPanelProps) {
   const { audit1, finalAudit, deterministicIssuesDraft1, deterministicIssuesFinal } = result;
 
   const totalChanges = result.changesMade.length;
-  const hasMoreChanges = totalChanges > 5;
+  const hasMoreChanges = totalChanges > MAX_VISIBLE_CHANGES_DEFAULT;
   const visibleChanges =
-    showAllChanges || !hasMoreChanges ? result.changesMade : result.changesMade.slice(-5);
+    showAllChanges || !hasMoreChanges
+      ? result.changesMade
+      : result.changesMade.slice(-MAX_VISIBLE_CHANGES_DEFAULT);
 
   const draftCount = deterministicIssuesDraft1.length + audit1.issuesFound.length;
   const remaining = deterministicIssuesFinal.length + finalAudit.issuesFound.length;
@@ -193,7 +200,11 @@ export function AuditDiffPanel({ result }: AuditDiffPanelProps) {
       </div>
 
       <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Risk score" value={`${finalAudit.riskScore}/100`} tone={finalAudit.riskScore <= 40 ? 'good' : 'bad'} />
+        <Stat
+          label="Risk score"
+          value={`${finalAudit.riskScore}/100`}
+          tone={finalAudit.riskScore <= RISK_SCORE_GOOD_THRESHOLD ? 'good' : 'bad'}
+        />
         <Stat label="Revisions used" value={String(result.revisionsUsed)} />
         <Stat label="Issues in Draft 1" value={String(draftCount)} tone={draftCount > 0 ? 'bad' : 'good'} />
         <Stat label="Remaining in final" value={String(remaining)} tone={remaining === 0 ? 'good' : 'bad'} />

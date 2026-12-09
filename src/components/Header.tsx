@@ -1,12 +1,14 @@
 import type { SavedRun } from '../utils/storage';
 import { FOCUS_RING, formatMoney } from '../utils/format';
 
-interface HeaderProps {
+/** Props for the {@link Header} component. */
+export interface HeaderProps {
   savedCount: number;
   historyOpen: boolean;
   onToggleHistory: () => void;
 }
 
+/** TrioPlan three-circle brand icon. */
 export function TrioIcon({ className = 'h-9 w-9' }: { className?: string }) {
   return (
     <svg viewBox="0 0 40 40" className={className} aria-hidden="true" focusable="false">
@@ -22,6 +24,7 @@ export function TrioIcon({ className = 'h-9 w-9' }: { className?: string }) {
   );
 }
 
+/** Top application banner with brand identity and Saved Plans toggle. */
 export function Header({ savedCount, historyOpen, onToggleHistory }: HeaderProps) {
   return (
     <header className="border-b border-slate-200 bg-white print:hidden">
@@ -47,7 +50,8 @@ export function Header({ savedCount, historyOpen, onToggleHistory }: HeaderProps
   );
 }
 
-interface SavedPlansPanelProps {
+/** Props for the {@link SavedPlansPanel} component. */
+export interface SavedPlansPanelProps {
   runs: SavedRun[];
   activeId: string | null;
   running: boolean;
@@ -55,6 +59,7 @@ interface SavedPlansPanelProps {
   onDelete: (id: string) => void;
 }
 
+/** Collapsible drawer listing locally persisted event plans. */
 export function SavedPlansPanel({ runs, activeId, running, onLoad, onDelete }: SavedPlansPanelProps) {
   return (
     <section

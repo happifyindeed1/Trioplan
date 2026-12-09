@@ -1,9 +1,18 @@
 import { useState, type FormEvent } from 'react';
+import {
+  DEFAULT_CURRENCY,
+  MAX_NOTES_LENGTH,
+  MIN_BUDGET,
+  MIN_GUESTS,
+  NOTES_TEXTAREA_MAX_LENGTH,
+  VALID_CURRENCIES,
+} from '../constants/config';
 import type { Currency, EventInput } from '../types/planner';
 import { validateEventInput } from '../validators/inputValidator';
 import { FOCUS_RING } from '../utils/format';
 
-interface EventFormProps {
+/** Props for the {@link EventForm} component. */
+export interface EventFormProps {
   running: boolean;
   onSubmit: (input: EventInput) => void;
 }
@@ -15,6 +24,10 @@ interface FormState {
   currency: Currency;
   guests: string;
   notes: string;
+}
+
+function isCurrency(value: string): value is Currency {
+  return (VALID_CURRENCIES as readonly string[]).includes(value);
 }
 
 function daysFromNow(days: number): string {
@@ -65,7 +78,7 @@ const INITIAL: FormState = {
   eventType: '',
   date: '',
   budget: '',
-  currency: 'INR',
+  currency: DEFAULT_CURRENCY,
   guests: '',
   notes: '',
 };
@@ -87,6 +100,9 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   );
 }
 
+/**
+ * Event brief intake form with quick-fill demo presets and accessible client-side validation.
+ */
 export function EventForm({ running, onSubmit }: EventFormProps) {
   const [form, setForm] = useState<FormState>(INITIAL);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -200,7 +216,7 @@ export function EventForm({ running, onSubmit }: EventFormProps) {
               id="field-budget"
               type="number"
               inputMode="decimal"
-              min={100}
+              min={MIN_BUDGET}
               value={form.budget}
               onChange={(e) => set('budget', e.target.value)}
               aria-required="true"
@@ -217,12 +233,16 @@ export function EventForm({ running, onSubmit }: EventFormProps) {
             <select
               id="field-currency"
               value={form.currency}
-              onChange={(e) => set('currency', e.target.value as Currency)}
+              onChange={(e) => {
+                if (isCurrency(e.target.value)) {
+                  set('currency', e.target.value);
+                }
+              }}
               aria-invalid={Boolean(errors.currency)}
               aria-describedby={describe('currency')}
               className={inputClass(Boolean(errors.currency))}
             >
-              {(['INR', 'USD', 'EUR', 'GBP'] as const).map((c) => (
+              {VALID_CURRENCIES.map((c) => (
                 <option key={c} value={c}>
                   {c}
                 </option>
@@ -243,7 +263,7 @@ export function EventForm({ running, onSubmit }: EventFormProps) {
             id="field-guests"
             type="number"
             inputMode="numeric"
-            min={1}
+            min={MIN_GUESTS}
             step={1}
             value={form.guests}
             onChange={(e) => set('guests', e.target.value)}
@@ -263,7 +283,7 @@ export function EventForm({ running, onSubmit }: EventFormProps) {
           <textarea
             id="field-notes"
             rows={3}
-            maxLength={400}
+            maxLength={NOTES_TEXTAREA_MAX_LENGTH}
             value={form.notes}
             onChange={(e) => set('notes', e.target.value)}
             aria-invalid={Boolean(errors.notes)}
@@ -273,9 +293,9 @@ export function EventForm({ running, onSubmit }: EventFormProps) {
           />
           <p
             id="hint-notes"
-            className={`mt-1 text-xs ${form.notes.trim().length > 300 ? 'text-red-700' : 'text-slate-600'}`}
+            className={`mt-1 text-xs ${form.notes.trim().length > MAX_NOTES_LENGTH ? 'text-red-700' : 'text-slate-600'}`}
           >
-            {form.notes.trim().length}/300 characters.
+            {form.notes.trim().length}/{MAX_NOTES_LENGTH} characters.
           </p>
           <FieldError id={describe('notes')} message={errors.notes} />
         </div>

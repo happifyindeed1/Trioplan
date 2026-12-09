@@ -1,3 +1,8 @@
+import {
+  BLOB_REVOKE_DELAY_MS,
+  EXPORT_SLUG_MAX_LENGTH,
+  REQUIRED_CHECKLIST_PHASES,
+} from '../constants/config';
 import type { AgentRunResult, ChecklistItem } from '../types/planner';
 import { computePlanMetrics } from '../validators/planValidator';
 import { formatMoneyPlain } from './format';
@@ -10,12 +15,22 @@ function inlineText(text: string): string {
   return text.replace(/\r?\n+/g, ' ').trim();
 }
 
-const PHASES: { key: ChecklistItem['phase']; label: string }[] = [
-  { key: 'pre-event', label: 'Pre-event' },
-  { key: 'day-of', label: 'Day-of' },
-  { key: 'post-event', label: 'Post-event' },
-];
+const PHASE_LABELS: Record<ChecklistItem['phase'], string> = {
+  'pre-event': 'Pre-event',
+  'day-of': 'Day-of',
+  'post-event': 'Post-event',
+};
 
+const PHASES: { key: ChecklistItem['phase']; label: string }[] = REQUIRED_CHECKLIST_PHASES.map(
+  (key) => ({ key, label: PHASE_LABELS[key] })
+);
+
+/**
+ * Formats an AgentRunResult into a readable Markdown report.
+ *
+ * @param result Full TrioPlan run result.
+ * @returns Markdown document string.
+ */
 export function planToMarkdown(result: AgentRunResult): string {
   const { input, finalPlan, finalAudit } = result;
   const cur = input.currency;
@@ -98,20 +113,40 @@ export function planToMarkdown(result: AgentRunResult): string {
   return lines.join('\n');
 }
 
+/**
+ * Serializes an AgentRunResult as formatted JSON.
+ *
+ * @param result Full TrioPlan run result.
+ * @returns Indented JSON string.
+ */
 export function planToJson(result: AgentRunResult): string {
   return JSON.stringify(result, null, 2);
 }
 
+/**
+ * Builds a filesystem-safe export filename for a TrioPlan run.
+ *
+ * @param result Full TrioPlan run result.
+ * @param ext Target export file extension.
+ * @returns Safe filename string.
+ */
 export function exportFileName(result: AgentRunResult, ext: 'md' | 'json' | 'ics'): string {
   const slug =
     result.input.eventType
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 40) || 'event';
+      .slice(0, EXPORT_SLUG_MAX_LENGTH) || 'event';
   return `trioplan-${slug}-${result.input.date}.${ext}`;
 }
 
+/**
+ * Triggers a browser file download from an in-memory text payload.
+ *
+ * @param filename Suggested download filename.
+ * @param content File contents.
+ * @param mime MIME type without charset suffix.
+ */
 export function downloadTextFile(filename: string, content: string, mime: string): void {
   const blob = new Blob([content], { type: `${mime};charset=utf-8` });
   const url = URL.createObjectURL(blob);
@@ -121,5 +156,5 @@ export function downloadTextFile(filename: string, content: string, mime: string
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), BLOB_REVOKE_DELAY_MS);
 }

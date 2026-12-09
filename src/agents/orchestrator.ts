@@ -1,3 +1,10 @@
+import {
+  AGENT_API_ENDPOINT,
+  AGENT_FETCH_TIMEOUT_MS,
+  MAX_REVISIONS,
+  MAX_TIMEOUT_RETRIES,
+  MIN_CHAOS_SCENARIO_LENGTH,
+} from '../constants/config';
 import type {
   AgentAction,
   AgentRunResult,
@@ -13,19 +20,16 @@ import type {
 import { sanitizeString, validateEventInput } from '../validators/inputValidator';
 import { validatePlan } from '../validators/planValidator';
 
-export const MAX_REVISIONS = 2;
-export const AGENT_FETCH_TIMEOUT_MS = 58_000;
-export const MAX_TIMEOUT_RETRIES = 1;
+export { AGENT_FETCH_TIMEOUT_MS, MAX_REVISIONS, MAX_TIMEOUT_RETRIES };
 
-const API_ENDPOINT = '/api/agent';
-
+/** Optional configuration for client-side agent orchestration. */
 export interface AgentRunOptions {
   fetchTimeoutMs?: number;
 }
 
-interface AgentApiSuccess<T> {
+interface AgentApiSuccess {
   ok: true;
-  data: T;
+  data: unknown;
 }
 
 interface AgentApiFailure {
@@ -33,7 +37,21 @@ interface AgentApiFailure {
   error: string;
 }
 
-type AgentApiResponse<T> = AgentApiSuccess<T> | AgentApiFailure;
+type AgentApiResponse = AgentApiSuccess | AgentApiFailure;
+
+function isAgentApiResponse(value: unknown): value is AgentApiResponse {
+  if (typeof value !== 'object' || value === null || !('ok' in value)) {
+    return false;
+  }
+  const candidate = value as { ok: unknown; error?: unknown };
+  if (candidate.ok === true) {
+    return 'data' in value;
+  }
+  if (candidate.ok === false) {
+    return typeof candidate.error === 'string';
+  }
+  return false;
+}
 
 function createLogFactory(
   logs: WarRoomLog[],
@@ -89,7 +107,7 @@ async function callAgentEndpoint<T>(
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const response = await fetcher(API_ENDPOINT, {
+      const response = await fetcher(AGENT_API_ENDPOINT, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -104,8 +122,8 @@ async function callAgentEndpoint<T>(
         }
         let timeoutError = `Agent API (${action}) timed out (HTTP ${response.status}). Please retry shortly.`;
         try {
-          const parsedTimeout = (await response.json()) as AgentApiResponse<T>;
-          if (parsedTimeout && !parsedTimeout.ok && parsedTimeout.error) {
+          const parsedTimeout: unknown = await response.json();
+          if (isAgentApiResponse(parsedTimeout) && !parsedTimeout.ok && parsedTimeout.error) {
             timeoutError = parsedTimeout.error;
           }
         } catch {
@@ -114,17 +132,17 @@ async function callAgentEndpoint<T>(
         throw new Error(timeoutError);
       }
 
-      let parsed: AgentApiResponse<T>;
+      let rawParsed: unknown;
       try {
-        parsed = (await response.json()) as AgentApiResponse<T>;
+        rawParsed = await response.json();
       } catch {
         throw new Error(`Agent API (${action}) returned invalid JSON (HTTP ${response.status}).`);
       }
 
-      if (!response.ok || !parsed || !parsed.ok) {
+      if (!isAgentApiResponse(rawParsed) || !response.ok || !rawParsed.ok) {
         const errorMessage =
-          parsed && !parsed.ok && parsed.error
-            ? parsed.error
+          isAgentApiResponse(rawParsed) && !rawParsed.ok && rawParsed.error
+            ? rawParsed.error
             : `Agent API (${action}) failed with HTTP ${response.status}.`;
         if (/timed?\s*out/i.test(errorMessage) && attempt < MAX_TIMEOUT_RETRIES) {
           continue;
@@ -132,7 +150,7 @@ async function callAgentEndpoint<T>(
         throw new Error(errorMessage);
       }
 
-      return parsed.data;
+      return rawParsed.data as T;
     } catch (err) {
       const isTimeoutErr =
         isAbortError(err) || (err instanceof Error && /timed?\s*out/i.test(err.message));
@@ -171,6 +189,12 @@ function summarizeDeterministic(issues: DeterministicIssue[]): string {
 
 /**
  * Orchestrates the 3-agent TrioPlan workflow (Mastermind -> Workhorse -> Validator + Devil's Advocate -> Revisions).
+ *
+ * @param input Event planning brief from the user.
+ * @param onLog Optional callback invoked for each live War Room log entry.
+ * @param fetcher Fetch implementation (defaults to global fetch).
+ * @param options Optional timeout overrides.
+ * @returns Full run result including Draft 1, final verified plan, audits, and logs.
  */
 export async function runAgentTrio(
   input: EventInput,
@@ -354,6 +378,14 @@ export async function runAgentTrio(
 
 /**
  * Adapts an existing EventPlan to an unexpected Chaos Mode disruption and runs fresh validation + audit.
+ *
+ * @param input Event planning brief (potentially adjusted for budget/guest chaos).
+ * @param currentPlan Verified plan to adapt.
+ * @param chaosScenario User-selected or custom disruption scenario.
+ * @param onLog Optional callback invoked for each live War Room log entry.
+ * @param fetcher Fetch implementation (defaults to global fetch).
+ * @param options Optional timeout overrides.
+ * @returns Adapted plan, fresh audit, deterministic issues, changesMade, and logs.
  */
 export async function runChaosMode(
   input: EventInput,
@@ -373,8 +405,8 @@ export async function runChaosMode(
   }
 
   const cleanScenario = sanitizeString(chaosScenario);
-  if (cleanScenario.length < 3) {
-    throw new Error('Chaos scenario must be at least 3 characters.');
+  if (cleanScenario.length < MIN_CHAOS_SCENARIO_LENGTH) {
+    throw new Error(`Chaos scenario must be at least ${MIN_CHAOS_SCENARIO_LENGTH} characters.`);
   }
 
   const sanitizedInput = validation.data;

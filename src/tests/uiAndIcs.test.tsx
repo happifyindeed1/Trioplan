@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AuditDiffPanel } from '../components/AuditDiffPanel';
 import { PlanWorkspace } from '../components/PlanWorkspace';
+import { WarRoom } from '../components/WarRoom';
 import type { AgentRunResult, DevilsAdvocateReport, EventInput, EventPlan } from '../types/planner';
 import { generateIcsContent } from '../utils/exportIcs';
 
@@ -371,5 +372,53 @@ describe('AuditDiffPanel collapsible changes list', () => {
     const list = document.getElementById('changes-made-list')!;
     expect(within(list).getAllByRole('listitem')).toHaveLength(5);
     expect(screen.queryByRole('button', { name: /Show all|Show fewer/i })).toBeNull();
+  });
+
+  it('toggles aria-expanded on Draft 1 flaws section', () => {
+    render(<AuditDiffPanel result={makeResult()} />);
+    const toggleBtn = screen.getByRole('button', { name: /Draft 1 flaws caught/i });
+    const flawsPanel = document.getElementById('draft-flaws')!;
+
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(flawsPanel.hidden).toBe(true);
+
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(flawsPanel.hidden).toBe(false);
+  });
+});
+
+describe('WarRoom and Budget table WCAG 2.1 AA semantics', () => {
+  it('exposes aria-live="polite", aria-busy, and aria-expanded log toggle on WarRoom', () => {
+    const { rerender } = render(<WarRoom logs={[]} running={true} />);
+    const warRoomLog = document.getElementById('warroom-log')!;
+    const statusRegion = screen.getByRole('status');
+
+    expect(warRoomLog.getAttribute('aria-live')).toBe('polite');
+    expect(warRoomLog.getAttribute('aria-busy')).toBe('true');
+    expect(statusRegion.getAttribute('aria-live')).toBe('polite');
+    expect(statusRegion.getAttribute('aria-busy')).toBe('true');
+
+    const toggleLogBtn = screen.getByRole('button', { name: 'Collapse log' });
+    expect(toggleLogBtn.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(toggleLogBtn);
+    expect(toggleLogBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(warRoomLog.hidden).toBe(true);
+
+    rerender(<WarRoom logs={[]} running={false} />);
+    expect(warRoomLog.getAttribute('aria-busy')).toBe('false');
+    expect(statusRegion.getAttribute('aria-busy')).toBe('false');
+  });
+
+  it('renders semantic caption and scope="col" headers on the Budget Split table', () => {
+    render(<PlanWorkspace result={makeResult()} onToggleChecklist={vi.fn()} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Budget Split' }));
+
+    const table = screen.getByRole('table', { name: 'Budget split by category and item' });
+    const colHeaders = within(table).getAllByRole('columnheader');
+    expect(colHeaders).toHaveLength(5);
+    for (const th of colHeaders) {
+      expect(th.getAttribute('scope')).toBe('col');
+    }
   });
 });

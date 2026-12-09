@@ -1,8 +1,8 @@
+import { ICS_MAX_LINE_OCTETS, ICS_SLUG_MAX_LENGTH } from '../constants/config';
 import type { EventInput, EventPlan, ScheduleItem } from '../types/planner';
 import { parseTimeToMinutes } from '../validators/planValidator';
 
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
-const MAX_LINE_OCTETS = 75;
 const utf8Encoder = new TextEncoder();
 
 function extractCompactDate(dateStr: string): string | null {
@@ -47,14 +47,14 @@ function escapeIcsText(value: string): string {
 }
 
 function foldIcsLine(line: string): string {
-  if (utf8Encoder.encode(line).byteLength <= MAX_LINE_OCTETS) {
+  if (utf8Encoder.encode(line).byteLength <= ICS_MAX_LINE_OCTETS) {
     return line;
   }
 
   const chunks: string[] = [];
   let current = '';
   let currentBytes = 0;
-  let limit = MAX_LINE_OCTETS;
+  const limit = ICS_MAX_LINE_OCTETS;
 
   for (const char of line) {
     const charBytes = utf8Encoder.encode(char).byteLength;
@@ -62,7 +62,6 @@ function foldIcsLine(line: string): string {
       chunks.push(current);
       current = ` ${char}`;
       currentBytes = 1 + charBytes;
-      limit = MAX_LINE_OCTETS;
     } else {
       current += char;
       currentBytes += charBytes;
@@ -82,12 +81,16 @@ function toSafeSlug(value: string, fallback: string): string {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 32) || fallback
+      .slice(0, ICS_SLUG_MAX_LENGTH) || fallback
   );
 }
 
 /**
  * Generates an RFC 5545 .ics calendar document from an EventPlan schedule and EventInput date.
+ *
+ * @param plan Verified or candidate event plan.
+ * @param input Event brief containing date and eventType.
+ * @returns CRLF-delimited, line-folded RFC 5545 VCALENDAR string.
  */
 export function generateIcsContent(plan: EventPlan, input: EventInput): string {
   const dateCompact = extractCompactDate(input.date);

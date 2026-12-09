@@ -1,5 +1,7 @@
+/** Supported currency codes across TrioPlan event briefs and budgets. */
 export type Currency = 'INR' | 'USD' | 'EUR' | 'GBP';
 
+/** Sanitized user event brief submitted to the TrioPlan pipeline. */
 export interface EventInput {
   eventType: string;
   date: string;
@@ -9,6 +11,7 @@ export interface EventInput {
   notes?: string;
 }
 
+/** Strategic blueprint produced by the Mastermind agent. */
 export interface MastermindOutput {
   eventSummary: string;
   strategyNotes: string;
@@ -23,6 +26,7 @@ export interface MastermindOutput {
   }[];
 }
 
+/** Single chronological block in an event schedule. */
 export interface ScheduleItem {
   id: string;
   startTime: string;
@@ -33,6 +37,7 @@ export interface ScheduleItem {
   notes: string;
 }
 
+/** Single itemized cost row in an event budget split. */
 export interface BudgetItem {
   id: string;
   category: string;
@@ -42,6 +47,7 @@ export interface BudgetItem {
   rationale: string;
 }
 
+/** Single actionable task in the 3-phase event checklist. */
 export interface ChecklistItem {
   id: string;
   task: string;
@@ -51,6 +57,7 @@ export interface ChecklistItem {
   completed: boolean;
 }
 
+/** Complete operational event plan produced and revised by Workhorse. */
 export interface EventPlan {
   schedule: ScheduleItem[];
   budgetSplit: BudgetItem[];
@@ -58,6 +65,7 @@ export interface EventPlan {
   summary: string;
 }
 
+/** Rule violation detected by the deterministic TypeScript plan validator. */
 export interface DeterministicIssue {
   id: string;
   severity: 'critical' | 'warning';
@@ -66,6 +74,7 @@ export interface DeterministicIssue {
   fixHint: string;
 }
 
+/** Skeptical operational audit produced by Devil's Advocate. */
 export interface DevilsAdvocateReport {
   approved: boolean;
   riskScore: number;
@@ -79,6 +88,7 @@ export interface DevilsAdvocateReport {
   strengths: string[];
 }
 
+/** Timestamped activity log entry rendered in the Agent War Room. */
 export interface WarRoomLog {
   id: string;
   timestamp: string;
@@ -89,6 +99,7 @@ export interface WarRoomLog {
   payload?: unknown;
 }
 
+/** Full output returned by a completed TrioPlan multi-agent run. */
 export interface AgentRunResult {
   input: EventInput;
   mastermind: MastermindOutput;
@@ -103,8 +114,10 @@ export interface AgentRunResult {
   changesMade: string[];
 }
 
+/** Supported agent action routes accepted by POST /api/agent. */
 export type AgentAction = 'mastermind' | 'workhorse' | 'devils_advocate' | 'revise';
 
+/** Aggregated budget and timeline summary metrics computed from an EventPlan. */
 export interface PlanMetrics {
   totalAllocated: number;
   remainingBudget: number;
@@ -115,11 +128,13 @@ export interface PlanMetrics {
   checklistCount: number;
 }
 
+/** Payload returned by Workhorse when running in Revision Mode. */
 export interface ReviseOutput {
   plan: EventPlan;
   changesMade: string[];
 }
 
+/** Output returned after adapting and re-auditing a plan under Chaos Mode. */
 export interface ChaosRunResult {
   plan: EventPlan;
   audit: DevilsAdvocateReport;

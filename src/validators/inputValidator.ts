@@ -1,22 +1,36 @@
+import {
+  DEFAULT_CURRENCY,
+  MAX_BUDGET,
+  MAX_EVENT_TYPE_LENGTH,
+  MAX_GUESTS,
+  MAX_NOTES_LENGTH,
+  MIN_BUDGET,
+  MIN_EVENT_TYPE_LENGTH,
+  MIN_GUESTS,
+  VALID_CURRENCIES,
+} from '../constants/config';
 import type { Currency, EventInput } from '../types/planner';
 
-const VALID_CURRENCIES: readonly Currency[] = ['INR', 'USD', 'EUR', 'GBP'];
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-const MIN_EVENT_TYPE_LENGTH = 3;
-const MAX_EVENT_TYPE_LENGTH = 120;
-const MIN_BUDGET = 100;
-const MAX_BUDGET = 100_000_000;
-const MIN_GUESTS = 1;
-const MAX_GUESTS = 50_000;
-const MAX_NOTES_LENGTH = 300;
-
+/** Result of validating and sanitizing a raw event brief object. */
 export type InputValidationResult =
   | { valid: true; data: EventInput }
   | { valid: false; errors: Record<string, string> };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isCurrency(value: string): value is Currency {
+  return (VALID_CURRENCIES as readonly string[]).includes(value);
+}
+
 /**
  * Strips HTML angle brackets and trims surrounding whitespace to prevent XSS payloads.
+ *
+ * @param value Raw user-supplied string.
+ * @returns Sanitized and trimmed string.
  */
 export function sanitizeString(value: string): string {
   return value.replace(/[<>]/g, '').trim();
@@ -45,24 +59,26 @@ function isValidCalendarDate(dateStr: string): boolean {
 
 /**
  * Pure validator and sanitizer for incoming event planning input.
+ *
+ * @param raw Untrusted input payload.
+ * @returns Discriminated validation result containing sanitized EventInput or field errors.
  */
 export function validateEventInput(raw: unknown): InputValidationResult {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  if (!isRecord(raw)) {
     return {
       valid: false,
       errors: { _form: 'Input must be a JSON object.' },
     };
   }
 
-  const record = raw as Record<string, unknown>;
   const errors: Record<string, string> = {};
 
   // eventType
   let eventType = '';
-  if (typeof record.eventType !== 'string') {
+  if (typeof raw.eventType !== 'string') {
     errors.eventType = 'Event type is required and must be a string.';
   } else {
-    eventType = sanitizeString(record.eventType);
+    eventType = sanitizeString(raw.eventType);
     if (eventType.length < MIN_EVENT_TYPE_LENGTH || eventType.length > MAX_EVENT_TYPE_LENGTH) {
       errors.eventType = `Event type must be between ${MIN_EVENT_TYPE_LENGTH} and ${MAX_EVENT_TYPE_LENGTH} characters.`;
     }
@@ -70,17 +86,17 @@ export function validateEventInput(raw: unknown): InputValidationResult {
 
   // date
   let date = '';
-  if (typeof record.date !== 'string') {
+  if (typeof raw.date !== 'string') {
     errors.date = 'Date is required in YYYY-MM-DD format.';
   } else {
-    date = sanitizeString(record.date);
+    date = sanitizeString(raw.date);
     if (!isValidCalendarDate(date)) {
       errors.date = 'Date must be a valid calendar date in YYYY-MM-DD format.';
     }
   }
 
   // budget
-  const budget = record.budget;
+  const budget = raw.budget;
   if (
     typeof budget !== 'number' ||
     !Number.isFinite(budget) ||
@@ -91,7 +107,7 @@ export function validateEventInput(raw: unknown): InputValidationResult {
   }
 
   // guests
-  const guests = record.guests;
+  const guests = raw.guests;
   if (
     typeof guests !== 'number' ||
     !Number.isInteger(guests) ||
@@ -102,16 +118,16 @@ export function validateEventInput(raw: unknown): InputValidationResult {
   }
 
   // currency (defaults to 'INR' if omitted or empty)
-  let currency: Currency = 'INR';
-  if (record.currency !== undefined && record.currency !== null && record.currency !== '') {
-    if (typeof record.currency !== 'string') {
+  let currency: Currency = DEFAULT_CURRENCY;
+  if (raw.currency !== undefined && raw.currency !== null && raw.currency !== '') {
+    if (typeof raw.currency !== 'string') {
       errors.currency = `Currency must be one of ${VALID_CURRENCIES.join(', ')}.`;
     } else {
-      const sanitizedCurrency = sanitizeString(record.currency);
+      const sanitizedCurrency = sanitizeString(raw.currency);
       if (sanitizedCurrency === '') {
-        currency = 'INR';
-      } else if (VALID_CURRENCIES.includes(sanitizedCurrency as Currency)) {
-        currency = sanitizedCurrency as Currency;
+        currency = DEFAULT_CURRENCY;
+      } else if (isCurrency(sanitizedCurrency)) {
+        currency = sanitizedCurrency;
       } else {
         errors.currency = `Currency must be one of ${VALID_CURRENCIES.join(', ')}.`;
       }
@@ -120,11 +136,11 @@ export function validateEventInput(raw: unknown): InputValidationResult {
 
   // notes (optional, max 300 chars)
   let notes: string | undefined;
-  if (record.notes !== undefined && record.notes !== null) {
-    if (typeof record.notes !== 'string') {
+  if (raw.notes !== undefined && raw.notes !== null) {
+    if (typeof raw.notes !== 'string') {
       errors.notes = 'Notes must be a string.';
     } else {
-      const sanitizedNotes = sanitizeString(record.notes);
+      const sanitizedNotes = sanitizeString(raw.notes);
       if (sanitizedNotes.length > MAX_NOTES_LENGTH) {
         errors.notes = `Notes must not exceed ${MAX_NOTES_LENGTH} characters.`;
       } else if (sanitizedNotes.length > 0) {
@@ -133,15 +149,15 @@ export function validateEventInput(raw: unknown): InputValidationResult {
     }
   }
 
-  if (Object.keys(errors).length > 0) {
+  if (Object.keys(errors).length > 0 || typeof budget !== 'number' || typeof guests !== 'number') {
     return { valid: false, errors };
   }
 
   const data: EventInput = {
     eventType,
     date,
-    budget: budget as number,
-    guests: guests as number,
+    budget,
+    guests,
     currency,
     ...(notes !== undefined ? { notes } : {}),
   };

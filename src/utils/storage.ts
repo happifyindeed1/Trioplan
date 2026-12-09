@@ -1,12 +1,17 @@
+import { MAX_SAVED_PLANS, STORAGE_KEY } from '../constants/config';
 import type { AgentRunResult, DeterministicIssue, EventPlan } from '../types/planner';
 
-export const STORAGE_KEY = 'trioplan.savedPlans.v1';
-export const MAX_SAVED_PLANS = 10;
+export { MAX_SAVED_PLANS, STORAGE_KEY };
 
+/** Persisted TrioPlan run entry stored in localStorage. */
 export interface SavedRun {
   id: string;
   savedAt: string;
   result: AgentRunResult;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function getStore(): Storage | null {
@@ -19,36 +24,31 @@ function getStore(): Storage | null {
 }
 
 function isPlanShape(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null) return false;
-  const plan = value as Record<string, unknown>;
+  if (!isRecord(value)) return false;
   return (
-    Array.isArray(plan.schedule) &&
-    Array.isArray(plan.budgetSplit) &&
-    Array.isArray(plan.checklist)
+    Array.isArray(value.schedule) &&
+    Array.isArray(value.budgetSplit) &&
+    Array.isArray(value.checklist)
   );
 }
 
 function isAuditShape(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null) return false;
-  const audit = value as Record<string, unknown>;
-  return Array.isArray(audit.issuesFound) && typeof audit.riskScore === 'number';
+  if (!isRecord(value)) return false;
+  return Array.isArray(value.issuesFound) && typeof value.riskScore === 'number';
 }
 
 function isSavedRun(value: unknown): value is SavedRun {
-  if (typeof value !== 'object' || value === null) return false;
-  const v = value as Record<string, unknown>;
-  if (typeof v.id !== 'string' || typeof v.savedAt !== 'string') return false;
-  const r = v.result as Record<string, unknown> | undefined;
-  if (typeof r !== 'object' || r === null) return false;
+  if (!isRecord(value)) return false;
+  if (typeof value.id !== 'string' || typeof value.savedAt !== 'string') return false;
+  if (!isRecord(value.result)) return false;
 
-  const input = r.input as Record<string, unknown> | undefined;
+  const r = value.result;
   if (
-    typeof input !== 'object' ||
-    input === null ||
-    typeof input.eventType !== 'string' ||
-    typeof input.date !== 'string' ||
-    typeof input.budget !== 'number' ||
-    typeof input.guests !== 'number'
+    !isRecord(r.input) ||
+    typeof r.input.eventType !== 'string' ||
+    typeof r.input.date !== 'string' ||
+    typeof r.input.budget !== 'number' ||
+    typeof r.input.guests !== 'number'
   ) {
     return false;
   }
@@ -184,6 +184,12 @@ export function updateSavedFinalPlan(
   return persist(next);
 }
 
+/**
+ * Removes a saved run by id and returns the updated list.
+ *
+ * @param id Identifier of the saved run to remove.
+ * @returns Updated saved runs array.
+ */
 export function deleteRun(id: string): SavedRun[] {
   const next = loadSavedRuns().filter((r) => r.id !== id);
   persist(next);

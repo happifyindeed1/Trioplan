@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { runAgentTrio, runChaosMode } from './agents/orchestrator';
+import { MAX_BUDGET, MAX_GUESTS, MIN_BUDGET, MIN_GUESTS } from './constants/config';
 import type { AgentRunResult, EventInput, WarRoomLog } from './types/planner';
 import { Header, SavedPlansPanel } from './components/Header';
 import { EventForm } from './components/EventForm';
@@ -18,6 +19,10 @@ import {
 } from './utils/storage';
 import { validatePlan } from './validators/planValidator';
 
+/**
+ * Root application component coordinating event brief submission, live agent orchestration,
+ * chaos stress-testing, and saved plan persistence.
+ */
 export function App() {
   const [saved, setSaved] = useState<SavedRun[]>(() => loadSavedRuns());
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -80,10 +85,10 @@ export function App() {
       const input: EventInput = {
         ...base.input,
         budget: adjust?.budgetFactor
-          ? Math.max(100, Math.min(100_000_000, Math.round(base.input.budget * adjust.budgetFactor)))
+          ? Math.max(MIN_BUDGET, Math.min(MAX_BUDGET, Math.round(base.input.budget * adjust.budgetFactor)))
           : base.input.budget,
         guests: adjust?.guestsFactor
-          ? Math.max(1, Math.min(50_000, Math.ceil(base.input.guests * adjust.guestsFactor)))
+          ? Math.max(MIN_GUESTS, Math.min(MAX_GUESTS, Math.ceil(base.input.guests * adjust.guestsFactor)))
           : base.input.guests,
       };
       setRunning(true);

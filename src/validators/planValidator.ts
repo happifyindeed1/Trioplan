@@ -1,5 +1,11 @@
+import {
+  BUDGET_EPSILON,
+  BUDGET_UNDERUTILIZED_RATIO,
+  BUFFER_GAP_MINUTES,
+  MAX_CONTINUOUS_BLOCK_MINUTES,
+  REQUIRED_CHECKLIST_PHASES,
+} from '../constants/config';
 import type {
-  ChecklistItem,
   DeterministicIssue,
   EventInput,
   EventPlan,
@@ -11,18 +17,15 @@ const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const BREAK_KEYWORD_PATTERN =
   /\b(break|buffer|rest|lunch|tea|coffee|snack|refreshment|intermission|downtime|transition|reset)\b/i;
 
-const MAX_CONTINUOUS_BLOCK_MINUTES = 180;
-const BUFFER_GAP_MINUTES = 15;
-const UNDERUTILIZED_RATIO = 0.7;
-const REQUIRED_PHASES: readonly ChecklistItem['phase'][] = ['pre-event', 'day-of', 'post-event'];
-
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
 /**
  * Parses a strict 24-hour HH:MM string (00:00 to 23:59) into minutes since midnight.
- * Returns null if the format or range is invalid.
+ *
+ * @param hhmm Time string in HH:MM format.
+ * @returns Minutes since midnight, or null if the format or range is invalid.
  */
 export function parseTimeToMinutes(hhmm: string): number | null {
   if (typeof hhmm !== 'string') {
@@ -49,6 +52,10 @@ interface ParsedScheduleEntry {
 
 /**
  * Pure deterministic audit engine checking budget, schedule, and checklist invariants.
+ *
+ * @param plan Candidate or verified event plan.
+ * @param input Validated event brief input.
+ * @returns Array of deterministic issues ordered by budget, schedule, and checklist checks.
  */
 export function validatePlan(plan: EventPlan, input: EventInput): DeterministicIssue[] {
   const issues: DeterministicIssue[] = [];
@@ -77,7 +84,7 @@ export function validatePlan(plan: EventPlan, input: EventInput): DeterministicI
   }, 0);
 
   // 2. Budget overflow
-  if (totalAllocated - input.budget > 1e-6) {
+  if (totalAllocated - input.budget > BUDGET_EPSILON) {
     const overage = round2(totalAllocated - input.budget);
     issues.push({
       id: 'budget_overflow',
@@ -89,7 +96,7 @@ export function validatePlan(plan: EventPlan, input: EventInput): DeterministicI
   }
 
   // 3. Budget underutilized (< 70%)
-  if (input.budget > 0 && totalAllocated < input.budget * UNDERUTILIZED_RATIO) {
+  if (input.budget > 0 && totalAllocated < input.budget * BUDGET_UNDERUTILIZED_RATIO) {
     const pct = round2((totalAllocated / input.budget) * 100);
     issues.push({
       id: 'budget_underutilized',
@@ -222,7 +229,7 @@ export function validatePlan(plan: EventPlan, input: EventInput): DeterministicI
     });
   } else {
     const presentPhases = new Set(plan.checklist.map((item) => item.phase));
-    const missingPhases = REQUIRED_PHASES.filter((phase) => !presentPhases.has(phase));
+    const missingPhases = REQUIRED_CHECKLIST_PHASES.filter((phase) => !presentPhases.has(phase));
     if (missingPhases.length > 0) {
       issues.push({
         id: 'checklist_coverage',
@@ -239,6 +246,10 @@ export function validatePlan(plan: EventPlan, input: EventInput): DeterministicI
 
 /**
  * Computes summary metrics for a given EventPlan and EventInput.
+ *
+ * @param plan Candidate or verified event plan.
+ * @param input Validated event brief input.
+ * @returns Aggregated budget and schedule metrics.
  */
 export function computePlanMetrics(plan: EventPlan, input: EventInput): PlanMetrics {
   const totalAllocated = round2(

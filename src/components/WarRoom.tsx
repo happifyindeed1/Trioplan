@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { WarRoomLog } from '../types/planner';
 import { FOCUS_RING } from '../utils/format';
 
-interface WarRoomProps {
+/** Props for the {@link WarRoom} live pipeline status component. */
+export interface WarRoomProps {
   logs: WarRoomLog[];
   running: boolean;
 }
@@ -74,9 +75,18 @@ const STATE_TEXT: Record<StepState, string> = {
   failed: 'Failed',
 };
 
+/**
+ * Glass-box Agent War Room displaying live pipeline step states and a collapsible activity log.
+ */
 export function WarRoom({ logs, running }: WarRoomProps) {
   const [expanded, setExpanded] = useState(true);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
+  const latestSummary = logs[logs.length - 1]?.summary;
+  const statusAnnouncement = running
+    ? latestSummary ?? 'Agents are running.'
+    : logs.length > 0
+      ? `Pipeline idle. ${latestSummary ?? ''}`.trim()
+      : 'Agents idle. Ready to plan your event.';
 
   useEffect(() => {
     if (expanded && logBoxRef.current) {
@@ -85,7 +95,14 @@ export function WarRoom({ logs, running }: WarRoomProps) {
   }, [logs.length, expanded]);
 
   return (
-    <section aria-labelledby="warroom-heading" className="rounded-xl border border-slate-200 bg-white p-5 print:hidden">
+    <section
+      aria-labelledby="warroom-heading"
+      aria-busy={running}
+      className="rounded-xl border border-slate-200 bg-white p-5 print:hidden"
+    >
+      <p role="status" aria-live="polite" aria-busy={running} className="sr-only">
+        {statusAnnouncement}
+      </p>
       <div className="flex items-center justify-between gap-3">
         <h2 id="warroom-heading" className="text-lg font-semibold text-slate-900">
           Agent War Room
@@ -136,6 +153,7 @@ export function WarRoom({ logs, running }: WarRoomProps) {
         id="warroom-log"
         role="log"
         aria-live="polite"
+        aria-busy={running}
         aria-label="Agent activity log"
         hidden={!expanded}
         className="mt-4 max-h-80 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3"

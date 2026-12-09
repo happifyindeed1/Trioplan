@@ -1,13 +1,16 @@
 import { useState } from 'react';
+import { CHAOS_INPUT_MAX_LENGTH, MIN_CHAOS_SCENARIO_LENGTH } from '../constants/config';
 import { sanitizeString } from '../validators/inputValidator';
 import { FOCUS_RING } from '../utils/format';
 
+/** Optional quantitative multipliers applied to the event brief during Chaos Mode. */
 export interface ChaosAdjustment {
   budgetFactor?: number;
   guestsFactor?: number;
 }
 
-interface ChaosBarProps {
+/** Props for the {@link ChaosBar} component. */
+export interface ChaosBarProps {
   disabled: boolean;
   onRun: (scenario: string, adjust?: ChaosAdjustment) => void;
 }
@@ -29,6 +32,9 @@ const SCENARIOS: { label: string; scenario: string; adjust?: ChaosAdjustment }[]
   },
 ];
 
+/**
+ * Chaos Mode control panel allowing one-click or custom disruption stress-tests.
+ */
 export function ChaosBar({ disabled, onRun }: ChaosBarProps) {
   const [custom, setCustom] = useState('');
   const [error, setError] = useState('');
@@ -63,8 +69,8 @@ export function ChaosBar({ disabled, onRun }: ChaosBarProps) {
           e.preventDefault();
           if (disabled) return;
           const clean = sanitizeString(custom);
-          if (clean.length < 3) {
-            setError('Describe the scenario in at least 3 characters.');
+          if (clean.length < MIN_CHAOS_SCENARIO_LENGTH) {
+            setError(`Describe the scenario in at least ${MIN_CHAOS_SCENARIO_LENGTH} characters.`);
             document.getElementById('chaos-custom')?.focus();
             return;
           }
@@ -80,7 +86,7 @@ export function ChaosBar({ disabled, onRun }: ChaosBarProps) {
           <input
             id="chaos-custom"
             type="text"
-            maxLength={200}
+            maxLength={CHAOS_INPUT_MAX_LENGTH}
             value={custom}
             onChange={(e) => {
               setCustom(e.target.value);

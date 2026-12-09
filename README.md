@@ -52,7 +52,7 @@ flowchart TD
 - **Chaos Mode Stress-Testing:** Inject one-click disruptions (`Cut Budget by 20%`, `+30% Extra Guests`, `Chief Guest Delayed 45m`) or custom scenarios to adapt and re-audit the verified plan live.
 - **Export & Local Persistence:** Export verified plans as Markdown (`.md`), full JSON (`.json`), RFC 5545 Calendar (`.ics`), or print-ready PDF (`window.print()`), with up to 10 latest runs persisted in `localStorage` including interactive checklist state.
 - **WCAG AA Accessibility:** Skip link, semantic landmarks (`header`, `main`, `footer`), `<label htmlFor>` + `aria-describedby` on all inputs, keyboard-navigable WAI-ARIA tabs (`ArrowLeft`, `ArrowRight`, `Home`, `End`), reduced-motion support, and visible focus rings.
-- **Resilient Free-Tier Model Fallback:** Automatically retries HTTP `429`/`503` responses with a 500ms backoff across `[primaryModel, 'gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']` (deduplicated, max 2 fallback hops, 12s per attempt, 27s total timeout budget within Vercel's 30s limit).
+- **Resilient Free-Tier Model Fallback:** Automatically retries HTTP `429`/`503` responses with a 500ms backoff across `[primaryModel, 'gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']` (deduplicated, max 2 fallback hops, 25s per attempt, 55s total timeout budget within Vercel's 60s limit).
 
 ---
 
@@ -92,7 +92,7 @@ Vite serves the React frontend and mounts `/api/agent` locally via the `trioplan
 
 ## Verification & Tests
 
-Run strict TypeScript checking, ESLint (`--max-warnings 0`), the Vitest unit & UI/a11y test suite (55 tests across 6 files), and the production build:
+Run strict TypeScript checking, ESLint (`--max-warnings 0`), the Vitest unit & UI/a11y test suite (80 tests across 9 files), and the production build:
 
 ```bash
 npm run typecheck
@@ -104,16 +104,30 @@ npm run build
 Test suites in `src/tests/`:
 - `inputValidator.test.ts` — Input bounds, calendar date validation, currency defaults, and HTML bracket sanitization.
 - `planValidator.test.ts` — Deterministic budget overflow/underutilization, schedule overlaps, 180-minute buffer checks, checklist phase coverage, and plan metrics.
+- `edgeCases.test.ts` — Exact budget equality, 1-unit overflow, negative/NaN costs, back-to-back sessions, `.ics` character escaping, and corrupted `localStorage` recovery.
 - `orchestrator.test.ts` — Bounded revision loop (`MAX_REVISIONS = 2`), deterministic critical override gate, Chaos Mode, and error propagation.
 - `agentHandler.test.ts` — Method/size guards, missing key safety, `x-goog-api-key` header enforcement, secret redaction, 503/429 fallback retries, and server-side `chaosScenario` sanitization.
+- `agentApi.test.ts` — `handleAgentRequest` resilience across 405/400/413 guards, 503/429 model fallback, `AbortError` timeouts, malformed JSON responses, XML prompt delimiters, and error sanitization.
+- `apiAgent.test.ts` — Vercel Node request/stream parsing, zero relative runtime imports check, `maxDuration = 60` config, and timeout fallback.
 - `exportAndStorage.test.ts` — Markdown/JSON export formatting and `localStorage` persistence/quota handling.
-- `uiAndIcs.test.tsx` — RFC 5545 `.ics` calendar generation, semantic landmarks & skip link, quick-fill presets, accessible form validation alerts, keyboard tab navigation, category breakdown bar, and live inline budget re-auditing.
+- `uiAndIcs.test.tsx` — RFC 5545 `.ics` calendar generation, semantic landmarks & skip link, War Room `aria-live`/`aria-busy`/`aria-expanded`, budget `<table>` caption/headers, keyboard tab navigation, category breakdown bar, and live inline budget re-auditing.
+
+---
+
+## Project Structure
+
+- `api/agent.ts` — Self-contained Vercel Serverless Function (`maxDuration = 60`, zero relative runtime imports).
+- `server/agentHandler.ts` — Re-exports `api/agent.ts` handlers for the Vite dev middleware.
+- `src/constants/config.ts` — Centralized `UPPER_SNAKE_CASE` validation bounds, timeouts, storage, export, and UI constants.
+- `src/components/PlanWorkspace.tsx` — Plan workspace coordinator delegating to `src/components/workspace/` (`ExportActions.tsx`, `ScheduleTab.tsx`, `BudgetTab.tsx`, `ChecklistTab.tsx`, `budgetHelpers.ts`).
+- `src/agents/orchestrator.ts` — Client-side 3-agent loop and Chaos Mode runner.
+- `src/validators/` & `src/utils/` — Pure deterministic validators, `.ics`/Markdown/JSON exporters, and `localStorage` persistence.
 
 ---
 
 ## Vercel Deployment
 
-`vercel.json` configures a 30-second max duration for `api/agent.ts` and sets security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`).
+`vercel.json` configures a 60-second max duration for `api/agent.ts` and sets security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`).
 
 1. Push the repository to GitHub/GitLab/Bitbucket or deploy directly with the Vercel CLI:
    ```bash
