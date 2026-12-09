@@ -1,17 +1,18 @@
 import { MAX_SAVED_PLANS, STORAGE_KEY } from '../constants/config';
 import type { AgentRunResult, DeterministicIssue, EventPlan } from '../types/planner';
+import { isPlainObject } from './guards';
 
 export { MAX_SAVED_PLANS, STORAGE_KEY };
+
+const ID_RADIX = 36;
+const RANDOM_ID_START = 2;
+const RANDOM_ID_END = 8;
 
 /** Persisted TrioPlan run entry stored in localStorage. */
 export interface SavedRun {
   id: string;
   savedAt: string;
   result: AgentRunResult;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function getStore(): Storage | null {
@@ -24,7 +25,7 @@ function getStore(): Storage | null {
 }
 
 function isPlanShape(value: unknown): boolean {
-  if (!isRecord(value)) return false;
+  if (!isPlainObject(value)) return false;
   return (
     Array.isArray(value.schedule) &&
     Array.isArray(value.budgetSplit) &&
@@ -33,18 +34,18 @@ function isPlanShape(value: unknown): boolean {
 }
 
 function isAuditShape(value: unknown): boolean {
-  if (!isRecord(value)) return false;
+  if (!isPlainObject(value)) return false;
   return Array.isArray(value.issuesFound) && typeof value.riskScore === 'number';
 }
 
 function isSavedRun(value: unknown): value is SavedRun {
-  if (!isRecord(value)) return false;
+  if (!isPlainObject(value)) return false;
   if (typeof value.id !== 'string' || typeof value.savedAt !== 'string') return false;
-  if (!isRecord(value.result)) return false;
+  if (!isPlainObject(value.result)) return false;
 
   const r = value.result;
   if (
-    !isRecord(r.input) ||
+    !isPlainObject(r.input) ||
     typeof r.input.eventType !== 'string' ||
     typeof r.input.date !== 'string' ||
     typeof r.input.budget !== 'number' ||
@@ -66,7 +67,11 @@ function isSavedRun(value: unknown): value is SavedRun {
   );
 }
 
-/** Loads saved runs (newest first). Never throws; returns [] on any error. */
+/**
+ * Loads saved runs (newest first). Never throws; returns [] on any error.
+ *
+ * @returns Validated array of saved runs capped at `MAX_SAVED_PLANS`.
+ */
 export function loadSavedRuns(): SavedRun[] {
   const store = getStore();
   if (!store) return [];
@@ -106,7 +111,9 @@ function persist(runs: SavedRun[]): boolean {
 }
 
 function newId(): string {
-  return `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return `run-${Date.now().toString(ID_RADIX)}-${Math.random()
+    .toString(ID_RADIX)
+    .slice(RANDOM_ID_START, RANDOM_ID_END)}`;
 }
 
 function stripLogPayloads(result: AgentRunResult): AgentRunResult {
@@ -123,7 +130,13 @@ function stripLogPayloads(result: AgentRunResult): AgentRunResult {
   };
 }
 
-/** Saves a run (inserts, or replaces when `id` matches). Returns the stored entry or null. */
+/**
+ * Saves a run (inserts, or replaces when `id` matches). Returns the stored entry or null.
+ *
+ * @param result Completed agent run result to persist.
+ * @param id Optional existing saved run ID to overwrite.
+ * @returns Stored {@link SavedRun} entry, or null if persistence failed.
+ */
 export function saveRun(result: AgentRunResult, id?: string): SavedRun | null {
   const runs = loadSavedRuns();
   const entry: SavedRun = {
@@ -136,7 +149,14 @@ export function saveRun(result: AgentRunResult, id?: string): SavedRun | null {
   return ok ? entry : null;
 }
 
-/** Updates a checklist item's completed flag within a saved run. */
+/**
+ * Updates a checklist item's completed flag within a saved run.
+ *
+ * @param id Identifier of the saved run.
+ * @param itemId Identifier of the checklist item to update.
+ * @param completed New completion state.
+ * @returns True if the run was found and persisted successfully.
+ */
 export function updateChecklistItem(id: string, itemId: string, completed: boolean): boolean {
   const runs = loadSavedRuns();
   const target = runs.find((r) => r.id === id);
@@ -160,7 +180,14 @@ export function updateChecklistItem(id: string, itemId: string, completed: boole
   return persist(next);
 }
 
-/** Updates a saved run's finalPlan and deterministicIssuesFinal after inline user edits. */
+/**
+ * Updates a saved run's finalPlan and deterministicIssuesFinal after inline user edits.
+ *
+ * @param id Identifier of the saved run.
+ * @param finalPlan Updated final event plan.
+ * @param deterministicIssuesFinal Re-computed deterministic validation issues.
+ * @returns True if the run was found and persisted successfully.
+ */
 export function updateSavedFinalPlan(
   id: string,
   finalPlan: EventPlan,

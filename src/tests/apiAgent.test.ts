@@ -4,16 +4,28 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import handler, {
+  DEFAULT_CURRENCY as AGENT_DEFAULT_CURRENCY,
   GEMINI_ATTEMPT_TIMEOUT_MS,
   GEMINI_MAX_OUTPUT_TOKENS,
   GEMINI_TOTAL_TIMEOUT_MS,
   handleAgentRequest,
   MAX_BODY_BYTES,
+  MAX_BUDGET as AGENT_MAX_BUDGET,
+  MAX_CHAOS_SCENARIO_LENGTH as AGENT_MAX_CHAOS_SCENARIO_LENGTH,
+  MAX_EVENT_TYPE_LENGTH as AGENT_MAX_EVENT_TYPE_LENGTH,
+  MAX_GUESTS as AGENT_MAX_GUESTS,
+  MAX_NOTES_LENGTH as AGENT_MAX_NOTES_LENGTH,
   maxDuration,
+  MIN_BUDGET as AGENT_MIN_BUDGET,
+  MIN_CHAOS_SCENARIO_LENGTH as AGENT_MIN_CHAOS_SCENARIO_LENGTH,
+  MIN_EVENT_TYPE_LENGTH as AGENT_MIN_EVENT_TYPE_LENGTH,
+  MIN_GUESTS as AGENT_MIN_GUESTS,
   RETRY_BACKOFF_MS,
+  VALID_CURRENCIES as AGENT_VALID_CURRENCIES,
   type VercelNodeRequest,
   type VercelNodeResponse,
 } from '../../api/agent';
+import * as clientConfig from '../constants/config';
 
 interface MockResponseState {
   statusCode: number;
@@ -210,11 +222,32 @@ describe('api/agent default Vercel handler', () => {
     }
   });
 
-  it('configures 60s maxDuration, 25s attempt timeout, 55s total timeout, and 4096 maxOutputTokens', () => {
+  it('configures 60s maxDuration, 28s attempt timeout, 55s total timeout, and 4096 maxOutputTokens', () => {
     expect(maxDuration).toBe(60);
-    expect(GEMINI_ATTEMPT_TIMEOUT_MS).toBe(25_000);
+    expect(GEMINI_ATTEMPT_TIMEOUT_MS).toBe(28_000);
     expect(GEMINI_TOTAL_TIMEOUT_MS).toBe(55_000);
     expect(GEMINI_MAX_OUTPUT_TOKENS).toBe(4096);
+  });
+
+  it('keeps validation limit constants and timeout ordering in parity with src/constants/config.ts', () => {
+    expect(AGENT_VALID_CURRENCIES).toEqual(clientConfig.VALID_CURRENCIES);
+    expect(AGENT_DEFAULT_CURRENCY).toBe(clientConfig.DEFAULT_CURRENCY);
+    expect(AGENT_MIN_EVENT_TYPE_LENGTH).toBe(clientConfig.MIN_EVENT_TYPE_LENGTH);
+    expect(AGENT_MAX_EVENT_TYPE_LENGTH).toBe(clientConfig.MAX_EVENT_TYPE_LENGTH);
+    expect(AGENT_MIN_BUDGET).toBe(clientConfig.MIN_BUDGET);
+    expect(AGENT_MAX_BUDGET).toBe(clientConfig.MAX_BUDGET);
+    expect(AGENT_MIN_GUESTS).toBe(clientConfig.MIN_GUESTS);
+    expect(AGENT_MAX_GUESTS).toBe(clientConfig.MAX_GUESTS);
+    expect(AGENT_MAX_NOTES_LENGTH).toBe(clientConfig.MAX_NOTES_LENGTH);
+    expect(AGENT_MIN_CHAOS_SCENARIO_LENGTH).toBe(clientConfig.MIN_CHAOS_SCENARIO_LENGTH);
+    expect(AGENT_MAX_CHAOS_SCENARIO_LENGTH).toBe(clientConfig.MAX_CHAOS_SCENARIO_LENGTH);
+
+    expect(GEMINI_ATTEMPT_TIMEOUT_MS).toBe(28_000);
+    expect(GEMINI_TOTAL_TIMEOUT_MS).toBe(55_000);
+    expect(clientConfig.AGENT_FETCH_TIMEOUT_MS).toBe(58_000);
+    expect(GEMINI_ATTEMPT_TIMEOUT_MS).toBeLessThan(GEMINI_TOTAL_TIMEOUT_MS);
+    expect(GEMINI_TOTAL_TIMEOUT_MS).toBeLessThan(clientConfig.AGENT_FETCH_TIMEOUT_MS);
+    expect(clientConfig.AGENT_FETCH_TIMEOUT_MS).toBeLessThan(maxDuration * clientConfig.MS_PER_SECOND);
   });
 
   it('sends maxOutputTokens: 4096 and concise revision guidance to Gemini', async () => {

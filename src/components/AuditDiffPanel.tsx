@@ -8,25 +8,12 @@ import type {
   ScheduleItem,
 } from '../types/planner';
 import { FOCUS_RING, formatMoney } from '../utils/format';
+import { sumPositiveCosts } from '../validators/planValidator';
+import { MetricCard } from './MetricCard';
 
 /** Props for the {@link AuditDiffPanel} component. */
 export interface AuditDiffPanelProps {
   result: AgentRunResult;
-}
-
-function Stat({ label, value, tone }: { label: string; value: string; tone?: 'good' | 'bad' }) {
-  return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-      <dt className="text-xs font-medium text-slate-600">{label}</dt>
-      <dd
-        className={`mt-1 text-xl font-semibold ${
-          tone === 'bad' ? 'text-red-800' : tone === 'good' ? 'text-teal-800' : 'text-slate-900'
-        }`}
-      >
-        {value}
-      </dd>
-    </div>
-  );
 }
 
 function scheduleEqual(a: ScheduleItem, b: ScheduleItem): boolean {
@@ -84,10 +71,7 @@ function PlanColumn({
   other: EventPlan;
   currency: AgentRunResult['input']['currency'];
 }) {
-  const total = plan.budgetSplit.reduce(
-    (s, b) => (Number.isFinite(b.estimatedCost) && b.estimatedCost > 0 ? s + b.estimatedCost : s),
-    0
-  );
+  const total = sumPositiveCosts(plan.budgetSplit);
   const diffHighlight =
     variant === 'after'
       ? 'bg-teal-50 text-slate-900 ring-1 ring-teal-600'
@@ -200,14 +184,15 @@ export function AuditDiffPanel({ result }: AuditDiffPanelProps) {
       </div>
 
       <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat
+        <MetricCard
+          size="lg"
           label="Risk score"
           value={`${finalAudit.riskScore}/100`}
           tone={finalAudit.riskScore <= RISK_SCORE_GOOD_THRESHOLD ? 'good' : 'bad'}
         />
-        <Stat label="Revisions used" value={String(result.revisionsUsed)} />
-        <Stat label="Issues in Draft 1" value={String(draftCount)} tone={draftCount > 0 ? 'bad' : 'good'} />
-        <Stat label="Remaining in final" value={String(remaining)} tone={remaining === 0 ? 'good' : 'bad'} />
+        <MetricCard size="lg" label="Revisions used" value={String(result.revisionsUsed)} />
+        <MetricCard size="lg" label="Issues in Draft 1" value={String(draftCount)} tone={draftCount > 0 ? 'bad' : 'good'} />
+        <MetricCard size="lg" label="Remaining in final" value={String(remaining)} tone={remaining === 0 ? 'good' : 'bad'} />
       </dl>
       <p className="mt-3 text-sm text-slate-700">{finalAudit.verdict}</p>
 

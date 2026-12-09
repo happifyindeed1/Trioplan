@@ -24,7 +24,7 @@ export const MAX_FALLBACK_HOPS = 2;
 export const RETRY_BACKOFF_MS = 500;
 
 /** Per-attempt upstream timeout in milliseconds. */
-export const GEMINI_ATTEMPT_TIMEOUT_MS = 25_000;
+export const GEMINI_ATTEMPT_TIMEOUT_MS = 28_000;
 
 /** Overall upstream timeout budget across all fallback attempts in milliseconds. */
 export const GEMINI_TOTAL_TIMEOUT_MS = 55_000;
@@ -37,22 +37,52 @@ const RETRY_MIN_REMAINING_BUFFER_MS = 500;
 const MIN_SECRET_REDACT_LENGTH = 4;
 const MAX_ERROR_MESSAGE_LENGTH = 240;
 
-const MIN_CHAOS_SCENARIO_LENGTH = 3;
-const MAX_CHAOS_SCENARIO_LENGTH = 500;
+const HTTP_STATUS_RATE_LIMITED = 429;
+const HTTP_STATUS_SERVICE_UNAVAILABLE = 503;
+const HTTP_STATUS_GATEWAY_TIMEOUT = 504;
+const DEFAULT_INITIAL_ROUND = 1;
+const DEFAULT_VERIFICATION_ROUND = 2;
+const BYTES_PER_KB = 1024;
+const MAX_BODY_KB = Math.round(MAX_BODY_BYTES / BYTES_PER_KB);
+const PAYLOAD_TOO_LARGE_ERROR = `Request payload exceeds ${MAX_BODY_KB}KB limit.`;
+
+/** Minimum character length for a Chaos Mode disruption scenario. */
+export const MIN_CHAOS_SCENARIO_LENGTH = 3;
+
+/** Maximum character length for a Chaos Mode disruption scenario sent to the API. */
+export const MAX_CHAOS_SCENARIO_LENGTH = 500;
+
 const MIN_ROUND = 1;
 const MAX_ROUND = 10;
 
-const VALID_CURRENCIES: readonly Currency[] = ['INR', 'USD', 'EUR', 'GBP'];
-const DEFAULT_CURRENCY: Currency = 'INR';
+/** Supported currency codes accepted by TrioPlan forms and validators. */
+export const VALID_CURRENCIES: readonly Currency[] = ['INR', 'USD', 'EUR', 'GBP'];
+
+/** Default currency used when none is specified. */
+export const DEFAULT_CURRENCY: Currency = 'INR';
+
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-const MIN_EVENT_TYPE_LENGTH = 3;
-const MAX_EVENT_TYPE_LENGTH = 120;
-const MIN_BUDGET = 100;
-const MAX_BUDGET = 100_000_000;
-const MIN_GUESTS = 1;
-const MAX_GUESTS = 50_000;
-const MAX_NOTES_LENGTH = 300;
+/** Minimum character length for an event type description. */
+export const MIN_EVENT_TYPE_LENGTH = 3;
+
+/** Maximum character length for an event type description. */
+export const MAX_EVENT_TYPE_LENGTH = 120;
+
+/** Minimum allowed event budget across supported currencies. */
+export const MIN_BUDGET = 100;
+
+/** Maximum allowed event budget across supported currencies. */
+export const MAX_BUDGET = 100_000_000;
+
+/** Minimum allowed guest count. */
+export const MIN_GUESTS = 1;
+
+/** Maximum allowed guest count. */
+export const MAX_GUESTS = 50_000;
+
+/** Maximum character length for optional event brief notes. */
+export const MAX_NOTES_LENGTH = 300;
 
 /** Supported TrioPlan agent action names. */
 export const VALID_ACTIONS: readonly AgentAction[] = [
@@ -109,7 +139,7 @@ type PayloadValidationResult =
 
 type ModelAttemptOutcome =
   | { kind: 'ok'; rawText: string }
-  | { kind: 'retryable'; status: 429 | 503 }
+  | { kind: 'retryable'; status: typeof HTTP_STATUS_RATE_LIMITED | typeof HTTP_STATUS_SERVICE_UNAVAILABLE }
   | { kind: 'abort' }
   | { kind: 'error'; status: number; error: string };
 
@@ -435,13 +465,13 @@ function buildDevilsAdvocateUserPrompt(
   const deterministicIssues = payload?.deterministicIssues ?? [];
   const rawRound = payload?.round;
   const isVerification =
-    payload?.isVerification === true || (typeof rawRound === 'number' && rawRound > 1);
+    payload?.isVerification === true || (typeof rawRound === 'number' && rawRound > DEFAULT_INITIAL_ROUND);
   const round =
     typeof rawRound === 'number' && Number.isInteger(rawRound) && rawRound >= MIN_ROUND
       ? rawRound
       : isVerification
-        ? 2
-        : 1;
+        ? DEFAULT_VERIFICATION_ROUND
+        : DEFAULT_INITIAL_ROUND;
   const roundSection = isVerification
     ? `\n\nAudit Round:\nVerification / Post-Revision Round (Round ${round}). If there are ZERO critical deterministic issues and the major Draft 1 flaws (or chaos constraints) have been addressed, you MUST set "approved": true, set "riskScore" in the 10-35 range, and downgrade minor trade-offs to "warning".`
     : `\n\nAudit Round:\nDraft 1 (Round ${round} - Initial Strict Audit). Flag genuine operational, budget, or logistical flaws.`;
@@ -490,6 +520,11 @@ function buildReviseUserPrompt(briefBlock: string, payload?: Record<string, unkn
 /**
  * Builds the system and user prompt pair for a given TrioPlan agent action,
  * wrapping user-controlled fields in explicit XML delimiters.
+ *
+ * @param action Target TrioPlan agent action.
+ * @param input Sanitized event brief input.
+ * @param payload Optional action-specific payload data.
+ * @returns System and user prompt strings for Gemini.
  */
 export function buildAgentPrompts(
   action: AgentAction,
@@ -647,7 +682,7 @@ export function parseAndValidatePayload(req: AgentHttpRequest): PayloadValidatio
   const byteLength =
     typeof req.byteLength === 'number' ? req.byteLength : Buffer.byteLength(req.rawBody ?? '', 'utf8');
   if (byteLength > MAX_BODY_BYTES) {
-    return { valid: false, response: { status: 413, body: { ok: false, error: 'Request payload exceeds 100KB limit.' } } };
+    return { valid: false, response: { status: 413, body: { ok: false, error: PAYLOAD_TOO_LARGE_ERROR } } };
   }
 
   let parsedBody: unknown;
@@ -735,6 +770,13 @@ function readUpstreamErrorMessage(rawText: string): string | undefined {
 
 /**
  * Executes a single AbortController-bounded POST request against a Gemini model endpoint.
+ *
+ * @param endpoint Full Gemini generateContent endpoint URL.
+ * @param apiKey Google AI Studio API key passed via header.
+ * @param requestBody Serialized JSON request payload.
+ * @param timeoutMs Maximum duration in milliseconds before aborting the fetch.
+ * @param fetcher Fetch implementation.
+ * @returns Structured outcome indicating success, retryable overload, abort, or fatal error.
  */
 export async function requestGeminiModel(
   endpoint: string,
@@ -758,7 +800,10 @@ export async function requestGeminiModel(
     if (response.ok) {
       return { kind: 'ok', rawText };
     }
-    if (response.status === 429 || response.status === 503) {
+    if (
+      response.status === HTTP_STATUS_RATE_LIMITED ||
+      response.status === HTTP_STATUS_SERVICE_UNAVAILABLE
+    ) {
       return { kind: 'retryable', status: response.status };
     }
 
@@ -790,21 +835,36 @@ function buildGeminiRequestBody(systemPrompt: string, userPrompt: string): strin
   });
 }
 
-function mapRetryExhaustedResponse(status: 429 | 503 | 'abort'): AgentHttpResponse {
-  if (status === 429) {
-    return { status: 429, body: { ok: false, error: 'AI service rate limit exceeded. Please retry shortly.' } };
+function mapRetryExhaustedResponse(
+  status: typeof HTTP_STATUS_RATE_LIMITED | typeof HTTP_STATUS_SERVICE_UNAVAILABLE | 'abort'
+): AgentHttpResponse {
+  if (status === HTTP_STATUS_RATE_LIMITED) {
+    return {
+      status: HTTP_STATUS_RATE_LIMITED,
+      body: { ok: false, error: 'AI service rate limit exceeded. Please retry shortly.' },
+    };
   }
   if (status === 'abort') {
-    return { status: 504, body: { ok: false, error: 'AI service request timed out. Please retry shortly.' } };
+    return {
+      status: HTTP_STATUS_GATEWAY_TIMEOUT,
+      body: { ok: false, error: 'AI service request timed out. Please retry shortly.' },
+    };
   }
   return {
-    status: 503,
+    status: HTTP_STATUS_SERVICE_UNAVAILABLE,
     body: { ok: false, error: 'AI service is temporarily overloaded across fallback models. Please retry shortly.' },
   };
 }
 
 /**
  * Calls Gemini across the deduplicated fallback chain with bounded backoff and timeouts.
+ *
+ * @param model Preferred primary Gemini model identifier.
+ * @param apiKey Google AI Studio API key.
+ * @param requestBody Serialized Gemini request body JSON.
+ * @param fetcher Fetch implementation.
+ * @param options Optional timeout and sleep overrides.
+ * @returns Normalized HTTP response object.
  */
 export async function callGeminiWithFallback(
   model: string,
@@ -822,13 +882,19 @@ export async function callGeminiWithFallback(
   const deadline = Date.now() + totalTimeoutMs;
 
   for (let i = 0; i < modelsToTry.length; i += 1) {
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) {
+    const remainingBudgetMs = deadline - Date.now();
+    if (remainingBudgetMs <= 0) {
       return mapRetryExhaustedResponse('abort');
     }
 
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelsToTry[i])}:generateContent`;
-    const outcome = await requestGeminiModel(endpoint, apiKey, requestBody, Math.min(attemptTimeoutMs, remainingMs), fetcher);
+    const outcome = await requestGeminiModel(
+      endpoint,
+      apiKey,
+      requestBody,
+      Math.min(attemptTimeoutMs, remainingBudgetMs),
+      fetcher
+    );
 
     if (outcome.kind === 'ok') {
       const extracted = extractJsonPayload(outcome.rawText);
@@ -848,12 +914,18 @@ export async function callGeminiWithFallback(
     return mapRetryExhaustedResponse(outcome.kind === 'abort' ? 'abort' : outcome.status);
   }
 
-  return mapRetryExhaustedResponse(503);
+  return mapRetryExhaustedResponse(HTTP_STATUS_SERVICE_UNAVAILABLE);
 }
 
 /**
  * Core framework-agnostic HTTP handler for POST /api/agent.
  * Shared by both Vercel Serverless Functions (api/agent.ts) and Vite dev middleware.
+ *
+ * @param req Framework-agnostic incoming request.
+ * @param env Optional API key and model overrides.
+ * @param fetcher Fetch implementation (defaults to global fetch).
+ * @param options Optional timeout and sleep overrides.
+ * @returns Framework-agnostic JSON HTTP response.
  */
 export async function handleAgentRequest(
   req: AgentHttpRequest,
@@ -889,6 +961,10 @@ export async function handleAgentRequest(
 
 /**
  * Writes a JSON HTTP response with security and no-cache headers.
+ *
+ * @param res Node/Vercel HTTP server response stream.
+ * @param status HTTP status code to send.
+ * @param payload JSON-serializable response payload.
  */
 export function sendJsonResponse(res: VercelNodeResponse, status: number, payload: unknown): void {
   if (res.writableEnded) {
@@ -1001,6 +1077,10 @@ async function readIncomingBody(
 
 /**
  * Default Vercel Serverless Function entrypoint for /api/agent.
+ *
+ * @param req Incoming Node/Vercel HTTP request.
+ * @param res Outgoing Node/Vercel HTTP response.
+ * @returns Promise resolving once the response has ended.
  */
 export default async function handler(req: VercelNodeRequest, res: VercelNodeResponse): Promise<void> {
   try {
@@ -1013,7 +1093,7 @@ export default async function handler(req: VercelNodeRequest, res: VercelNodeRes
 
     const { tooLarge, invalidJson, text } = await readIncomingBody(req, MAX_BODY_BYTES);
     if (tooLarge) {
-      sendJsonResponse(res, 413, { ok: false, error: 'Request payload exceeds 100KB limit.' });
+      sendJsonResponse(res, 413, { ok: false, error: PAYLOAD_TOO_LARGE_ERROR });
       return;
     }
     if (invalidJson) {

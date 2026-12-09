@@ -1,11 +1,11 @@
 import {
   BLOB_REVOKE_DELAY_MS,
+  CHECKLIST_PHASES,
   EXPORT_SLUG_MAX_LENGTH,
-  REQUIRED_CHECKLIST_PHASES,
 } from '../constants/config';
-import type { AgentRunResult, ChecklistItem } from '../types/planner';
+import type { AgentRunResult } from '../types/planner';
 import { computePlanMetrics } from '../validators/planValidator';
-import { formatMoneyPlain } from './format';
+import { formatMoneyPlain, toSafeSlug } from './format';
 
 function esc(text: string): string {
   return text.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
@@ -14,16 +14,6 @@ function esc(text: string): string {
 function inlineText(text: string): string {
   return text.replace(/\r?\n+/g, ' ').trim();
 }
-
-const PHASE_LABELS: Record<ChecklistItem['phase'], string> = {
-  'pre-event': 'Pre-event',
-  'day-of': 'Day-of',
-  'post-event': 'Post-event',
-};
-
-const PHASES: { key: ChecklistItem['phase']; label: string }[] = REQUIRED_CHECKLIST_PHASES.map(
-  (key) => ({ key, label: PHASE_LABELS[key] })
-);
 
 /**
  * Formats an AgentRunResult into a readable Markdown report.
@@ -78,8 +68,8 @@ export function planToMarkdown(result: AgentRunResult): string {
   lines.push('');
 
   lines.push('## Checklist');
-  const knownPhases = new Set<string>(PHASES.map((p) => p.key));
-  for (const phase of PHASES) {
+  const knownPhases = new Set<string>(CHECKLIST_PHASES.map((p) => p.key));
+  for (const phase of CHECKLIST_PHASES) {
     const items = finalPlan.checklist.filter((c) => c.phase === phase.key);
     if (items.length === 0) continue;
     lines.push('');
@@ -131,12 +121,7 @@ export function planToJson(result: AgentRunResult): string {
  * @returns Safe filename string.
  */
 export function exportFileName(result: AgentRunResult, ext: 'md' | 'json' | 'ics'): string {
-  const slug =
-    result.input.eventType
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, EXPORT_SLUG_MAX_LENGTH) || 'event';
+  const slug = toSafeSlug(result.input.eventType, EXPORT_SLUG_MAX_LENGTH, 'event');
   return `trioplan-${slug}-${result.input.date}.${ext}`;
 }
 

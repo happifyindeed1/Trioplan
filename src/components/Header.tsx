@@ -106,6 +106,7 @@ export function SavedPlansPanel({ runs, activeId, running, onLoad, onDelete }: S
                       type="button"
                       disabled={running}
                       onClick={() => onLoad(run)}
+                      aria-label={`Open saved plan ${run.result.input.eventType}`}
                       className={`rounded-md bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
                     >
                       Open

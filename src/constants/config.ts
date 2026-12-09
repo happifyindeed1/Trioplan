@@ -58,6 +58,26 @@ export const REQUIRED_CHECKLIST_PHASES: readonly ChecklistItem['phase'][] = [
   'post-event',
 ] as const;
 
+/** Human-readable labels for each required checklist phase. */
+export const CHECKLIST_PHASE_LABELS: Readonly<Record<ChecklistItem['phase'], string>> = {
+  'pre-event': 'Pre-event',
+  'day-of': 'Day-of',
+  'post-event': 'Post-event',
+};
+
+/** Ordered checklist phase metadata shared across UI tabs and Markdown exports. */
+export const CHECKLIST_PHASES: readonly { key: ChecklistItem['phase']; label: string }[] =
+  REQUIRED_CHECKLIST_PHASES.map((key) => ({ key, label: CHECKLIST_PHASE_LABELS[key] }));
+
+/** HTTP 408 Request Timeout status code. */
+export const HTTP_STATUS_REQUEST_TIMEOUT = 408;
+
+/** HTTP 504 Gateway Timeout status code. */
+export const HTTP_STATUS_GATEWAY_TIMEOUT = 504;
+
+/** Number of milliseconds in one second. */
+export const MS_PER_SECOND = 1000;
+
 /** Maximum automatic revision rounds in the agent trio loop. */
 export const MAX_REVISIONS = 2;
 

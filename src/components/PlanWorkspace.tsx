@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { AgentRunResult, EventPlan } from '../types/planner';
 import { FOCUS_RING, formatMoney } from '../utils/format';
 import { computePlanMetrics, validatePlan } from '../validators/planValidator';
+import { MetricCard } from './MetricCard';
 import { BudgetTab } from './workspace/BudgetTab';
 import { ChecklistTab } from './workspace/ChecklistTab';
 import { ExportActions } from './workspace/ExportActions';
@@ -23,21 +24,6 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'budget', label: 'Budget Split' },
   { id: 'checklist', label: 'Checklist' },
 ];
-
-function Kpi({ label, value, tone }: { label: string; value: string; tone?: 'good' | 'bad' }) {
-  return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-      <dt className="text-xs font-medium text-slate-600">{label}</dt>
-      <dd
-        className={`mt-1 text-lg font-semibold ${
-          tone === 'bad' ? 'text-red-800' : tone === 'good' ? 'text-teal-800' : 'text-slate-900'
-        }`}
-      >
-        {value}
-      </dd>
-    </div>
-  );
-}
 
 /**
  * Interactive workspace presenting the verified event plan across Schedule, Budget Split,
@@ -122,10 +108,10 @@ export function PlanWorkspace({
       <p className="mt-3 text-sm text-slate-800">{finalPlan.summary}</p>
 
       <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi label="Allocated / Budget" value={`${formatMoney(metrics.totalAllocated, cur)} / ${formatMoney(input.budget, cur)}`} />
-        <Kpi label={over ? 'Over budget by' : 'Remaining budget'} value={formatMoney(Math.abs(metrics.remainingBudget), cur)} tone={over ? 'bad' : 'good'} />
-        <Kpi label="Cost per guest" value={formatMoney(metrics.costPerGuest, cur)} />
-        <Kpi label="Utilization" value={`${Math.round(metrics.utilizationPercent)}%`} />
+        <MetricCard label="Allocated / Budget" value={`${formatMoney(metrics.totalAllocated, cur)} / ${formatMoney(input.budget, cur)}`} />
+        <MetricCard label={over ? 'Over budget by' : 'Remaining budget'} value={formatMoney(Math.abs(metrics.remainingBudget), cur)} tone={over ? 'bad' : 'good'} />
+        <MetricCard label="Cost per guest" value={formatMoney(metrics.costPerGuest, cur)} />
+        <MetricCard label="Utilization" value={`${Math.round(metrics.utilizationPercent)}%`} />
       </dl>
       <div
         className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-200"

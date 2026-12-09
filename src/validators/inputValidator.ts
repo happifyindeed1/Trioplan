@@ -10,6 +10,7 @@ import {
   VALID_CURRENCIES,
 } from '../constants/config';
 import type { Currency, EventInput } from '../types/planner';
+import { isCurrency, isPlainObject } from '../utils/guards';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -17,14 +18,6 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export type InputValidationResult =
   | { valid: true; data: EventInput }
   | { valid: false; errors: Record<string, string> };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isCurrency(value: string): value is Currency {
-  return (VALID_CURRENCIES as readonly string[]).includes(value);
-}
 
 /**
  * Strips HTML angle brackets and trims surrounding whitespace to prevent XSS payloads.
@@ -64,7 +57,7 @@ function isValidCalendarDate(dateStr: string): boolean {
  * @returns Discriminated validation result containing sanitized EventInput or field errors.
  */
 export function validateEventInput(raw: unknown): InputValidationResult {
-  if (!isRecord(raw)) {
+  if (!isPlainObject(raw)) {
     return {
       valid: false,
       errors: { _form: 'Input must be a JSON object.' },

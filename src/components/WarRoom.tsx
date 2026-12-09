@@ -81,12 +81,6 @@ const STATE_TEXT: Record<StepState, string> = {
 export function WarRoom({ logs, running }: WarRoomProps) {
   const [expanded, setExpanded] = useState(true);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
-  const latestSummary = logs[logs.length - 1]?.summary;
-  const statusAnnouncement = running
-    ? latestSummary ?? 'Agents are running.'
-    : logs.length > 0
-      ? `Pipeline idle. ${latestSummary ?? ''}`.trim()
-      : 'Agents idle. Ready to plan your event.';
 
   useEffect(() => {
     if (expanded && logBoxRef.current) {
@@ -97,12 +91,8 @@ export function WarRoom({ logs, running }: WarRoomProps) {
   return (
     <section
       aria-labelledby="warroom-heading"
-      aria-busy={running}
       className="rounded-xl border border-slate-200 bg-white p-5 print:hidden"
     >
-      <p role="status" aria-live="polite" aria-busy={running} className="sr-only">
-        {statusAnnouncement}
-      </p>
       <div className="flex items-center justify-between gap-3">
         <h2 id="warroom-heading" className="text-lg font-semibold text-slate-900">
           Agent War Room
@@ -118,7 +108,11 @@ export function WarRoom({ logs, running }: WarRoomProps) {
         </button>
       </div>
 
-      <ol className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Agent pipeline progress">
+      <ol
+        className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4"
+        aria-label="Agent pipeline progress"
+        aria-busy={running}
+      >
         {STEPS.map((s) => {
           const state = stepState(logs, s.agent, running);
           const bad = state === 'rejected' || state === 'revising' || state === 'failed';
@@ -153,7 +147,6 @@ export function WarRoom({ logs, running }: WarRoomProps) {
         id="warroom-log"
         role="log"
         aria-live="polite"
-        aria-busy={running}
         aria-label="Agent activity log"
         hidden={!expanded}
         className="mt-4 max-h-80 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3"

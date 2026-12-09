@@ -1,9 +1,12 @@
 import {
   AGENT_API_ENDPOINT,
   AGENT_FETCH_TIMEOUT_MS,
+  HTTP_STATUS_GATEWAY_TIMEOUT,
+  HTTP_STATUS_REQUEST_TIMEOUT,
   MAX_REVISIONS,
   MAX_TIMEOUT_RETRIES,
   MIN_CHAOS_SCENARIO_LENGTH,
+  MS_PER_SECOND,
 } from '../constants/config';
 import type {
   AgentAction,
@@ -17,6 +20,7 @@ import type {
   ReviseOutput,
   WarRoomLog,
 } from '../types/planner';
+import { isAbortError, isPlainObject } from '../utils/guards';
 import { sanitizeString, validateEventInput } from '../validators/inputValidator';
 import { validatePlan } from '../validators/planValidator';
 
@@ -39,30 +43,68 @@ interface AgentApiFailure {
 
 type AgentApiResponse = AgentApiSuccess | AgentApiFailure;
 
+type AgentAttemptResult<T> =
+  | { kind: 'ok'; data: T }
+  | { kind: 'retryable'; message: string; cause?: unknown }
+  | { kind: 'fatal'; message: string; cause?: unknown };
+
+type ShapeGuard<T> = (value: unknown) => value is T;
+
 function isAgentApiResponse(value: unknown): value is AgentApiResponse {
-  if (typeof value !== 'object' || value === null || !('ok' in value)) {
+  if (!isPlainObject(value) || !('ok' in value)) {
     return false;
   }
-  const candidate = value as { ok: unknown; error?: unknown };
-  if (candidate.ok === true) {
+  if (value.ok === true) {
     return 'data' in value;
   }
-  if (candidate.ok === false) {
-    return typeof candidate.error === 'string';
+  if (value.ok === false) {
+    return typeof value.error === 'string';
   }
   return false;
 }
 
-function createLogFactory(
-  logs: WarRoomLog[],
-  onLog?: (log: WarRoomLog) => void
-): (
+function isMastermindOutput(value: unknown): value is MastermindOutput {
+  return (
+    isPlainObject(value) &&
+    Array.isArray(value.tasks) &&
+    Array.isArray(value.budgetGuidelines)
+  );
+}
+
+function isEventPlan(value: unknown): value is EventPlan {
+  return (
+    isPlainObject(value) &&
+    Array.isArray(value.schedule) &&
+    Array.isArray(value.budgetSplit) &&
+    Array.isArray(value.checklist)
+  );
+}
+
+function isDevilsAdvocateReport(value: unknown): value is DevilsAdvocateReport {
+  return (
+    isPlainObject(value) &&
+    typeof value.approved === 'boolean' &&
+    typeof value.riskScore === 'number' &&
+    Array.isArray(value.issuesFound)
+  );
+}
+
+function isReviseOutput(value: unknown): value is ReviseOutput {
+  return isPlainObject(value) && isEventPlan(value.plan);
+}
+
+type LogEmitter = (
   agent: WarRoomLog['agent'],
   stage: string,
   status: WarRoomLog['status'],
   summary: string,
   payload?: unknown
-) => void {
+) => void;
+
+function createLogFactory(
+  logs: WarRoomLog[],
+  onLog?: (log: WarRoomLog) => void
+): LogEmitter {
   let seq = 0;
   return (agent, stage, status, summary, payload) => {
     seq += 1;
@@ -80,13 +122,123 @@ function createLogFactory(
   };
 }
 
-function isAbortError(err: unknown): boolean {
-  return (
-    typeof err === 'object' &&
-    err !== null &&
-    'name' in err &&
-    (err as { name?: unknown }).name === 'AbortError'
+function validateOrThrowInput(input: EventInput): EventInput {
+  const validation = validateEventInput(input);
+  if (!validation.valid) {
+    const details = Object.entries(validation.errors)
+      .map(([field, msg]) => `${field}: ${msg}`)
+      .join('; ');
+    throw new Error(`Invalid event input: ${details}`);
+  }
+  return validation.data;
+}
+
+function emitDevilsAdvocateResult(
+  emitLog: LogEmitter,
+  stage: string,
+  audit: DevilsAdvocateReport
+): void {
+  emitLog(
+    'DevilsAdvocate',
+    stage,
+    audit.approved ? 'passed' : 'rejected',
+    `${audit.approved ? 'Approved' : 'Rejected'} (Risk score: ${audit.riskScore}/100) — ${audit.verdict}`,
+    audit
   );
+}
+
+async function readTimeoutErrorMessage(response: Response, action: AgentAction): Promise<string> {
+  const fallback = `Agent API (${action}) timed out (HTTP ${response.status}). Please retry shortly.`;
+  try {
+    const parsed: unknown = await response.json();
+    if (isAgentApiResponse(parsed) && !parsed.ok && parsed.error) {
+      return parsed.error;
+    }
+  } catch (err) {
+    console.warn(`[orchestrator] Non-JSON timeout response for ${action} (HTTP ${response.status}):`, err);
+  }
+  return fallback;
+}
+
+async function executeAgentAttempt<T>(
+  action: AgentAction,
+  requestBody: string,
+  fetcher: typeof fetch,
+  timeoutMs: number,
+  isValidData: ShapeGuard<T>
+): Promise<AgentAttemptResult<T>> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetcher(AGENT_API_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      signal: controller.signal,
+      body: requestBody,
+    });
+
+    if (
+      response.status === HTTP_STATUS_GATEWAY_TIMEOUT ||
+      response.status === HTTP_STATUS_REQUEST_TIMEOUT
+    ) {
+      return {
+        kind: 'retryable',
+        message: await readTimeoutErrorMessage(response, action),
+      };
+    }
+
+    let rawParsed: unknown;
+    try {
+      rawParsed = await response.json();
+    } catch (err) {
+      return {
+        kind: 'fatal',
+        message: `Agent API (${action}) returned invalid JSON (HTTP ${response.status}).`,
+        cause: err,
+      };
+    }
+
+    if (!isAgentApiResponse(rawParsed) || !response.ok || !rawParsed.ok) {
+      const errorMessage =
+        isAgentApiResponse(rawParsed) && !rawParsed.ok && rawParsed.error
+          ? rawParsed.error
+          : `Agent API (${action}) failed with HTTP ${response.status}.`;
+      return {
+        kind: /timed?\s*out/i.test(errorMessage) ? 'retryable' : 'fatal',
+        message: errorMessage,
+      };
+    }
+
+    if (!isValidData(rawParsed.data)) {
+      return {
+        kind: 'retryable',
+        message: `Agent API (${action}) returned an unexpected response shape. Please retry shortly.`,
+      };
+    }
+
+    return { kind: 'ok', data: rawParsed.data };
+  } catch (err) {
+    if (isAbortError(err)) {
+      return {
+        kind: 'retryable',
+        message: `Agent API (${action}) timed out after ${Math.round(timeoutMs / MS_PER_SECOND)}s. Please retry shortly.`,
+        cause: err,
+      };
+    }
+    if (err instanceof Error && /timed?\s*out/i.test(err.message)) {
+      return { kind: 'retryable', message: err.message, cause: err };
+    }
+    return {
+      kind: 'fatal',
+      message: err instanceof Error ? err.message : `Agent API (${action}) request failed.`,
+      cause: err,
+    };
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 async function callAgentEndpoint<T>(
@@ -94,7 +246,8 @@ async function callAgentEndpoint<T>(
   input: EventInput,
   payload: Record<string, unknown> | undefined,
   fetcher: typeof fetch,
-  timeoutMs: number = AGENT_FETCH_TIMEOUT_MS
+  timeoutMs: number = AGENT_FETCH_TIMEOUT_MS,
+  isValidData: ShapeGuard<T>
 ): Promise<T> {
   const requestBody = JSON.stringify({
     action,
@@ -103,72 +256,17 @@ async function callAgentEndpoint<T>(
   });
 
   for (let attempt = 0; attempt <= MAX_TIMEOUT_RETRIES; attempt += 1) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-      const response = await fetcher(AGENT_API_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        signal: controller.signal,
-        body: requestBody,
-      });
-
-      if (response.status === 504 || response.status === 408) {
-        if (attempt < MAX_TIMEOUT_RETRIES) {
-          continue;
-        }
-        let timeoutError = `Agent API (${action}) timed out (HTTP ${response.status}). Please retry shortly.`;
-        try {
-          const parsedTimeout: unknown = await response.json();
-          if (isAgentApiResponse(parsedTimeout) && !parsedTimeout.ok && parsedTimeout.error) {
-            timeoutError = parsedTimeout.error;
-          }
-        } catch {
-          // Ignore non-JSON gateway timeout responses
-        }
-        throw new Error(timeoutError);
-      }
-
-      let rawParsed: unknown;
-      try {
-        rawParsed = await response.json();
-      } catch {
-        throw new Error(`Agent API (${action}) returned invalid JSON (HTTP ${response.status}).`);
-      }
-
-      if (!isAgentApiResponse(rawParsed) || !response.ok || !rawParsed.ok) {
-        const errorMessage =
-          isAgentApiResponse(rawParsed) && !rawParsed.ok && rawParsed.error
-            ? rawParsed.error
-            : `Agent API (${action}) failed with HTTP ${response.status}.`;
-        if (/timed?\s*out/i.test(errorMessage) && attempt < MAX_TIMEOUT_RETRIES) {
-          continue;
-        }
-        throw new Error(errorMessage);
-      }
-
-      return rawParsed.data as T;
-    } catch (err) {
-      const isTimeoutErr =
-        isAbortError(err) || (err instanceof Error && /timed?\s*out/i.test(err.message));
-      if (isTimeoutErr) {
-        if (attempt < MAX_TIMEOUT_RETRIES) {
-          continue;
-        }
-        if (isAbortError(err)) {
-          throw new Error(
-            `Agent API (${action}) timed out after ${Math.round(timeoutMs / 1000)}s. Please retry shortly.`,
-            { cause: err }
-          );
-        }
-      }
-      throw err;
-    } finally {
-      clearTimeout(timeoutId);
+    const outcome = await executeAgentAttempt(action, requestBody, fetcher, timeoutMs, isValidData);
+    if (outcome.kind === 'ok') {
+      return outcome.data;
     }
+    if (outcome.kind === 'retryable' && attempt < MAX_TIMEOUT_RETRIES) {
+      continue;
+    }
+    throw new Error(
+      outcome.message,
+      outcome.cause !== undefined ? { cause: outcome.cause } : undefined
+    );
   }
 
   throw new Error(`Agent API (${action}) timed out. Please retry shortly.`);
@@ -203,15 +301,7 @@ export async function runAgentTrio(
   options: AgentRunOptions = {}
 ): Promise<AgentRunResult> {
   const fetchTimeoutMs = options.fetchTimeoutMs ?? AGENT_FETCH_TIMEOUT_MS;
-  const validation = validateEventInput(input);
-  if (!validation.valid) {
-    const details = Object.entries(validation.errors)
-      .map(([field, msg]) => `${field}: ${msg}`)
-      .join('; ');
-    throw new Error(`Invalid event input: ${details}`);
-  }
-
-  const sanitizedInput = validation.data;
+  const sanitizedInput = validateOrThrowInput(input);
   const logs: WarRoomLog[] = [];
   const emitLog = createLogFactory(logs, onLog);
 
@@ -222,7 +312,8 @@ export async function runAgentTrio(
     sanitizedInput,
     undefined,
     fetcher,
-    fetchTimeoutMs
+    fetchTimeoutMs,
+    isMastermindOutput
   );
   emitLog(
     'Mastermind',
@@ -239,7 +330,8 @@ export async function runAgentTrio(
     sanitizedInput,
     { mastermind },
     fetcher,
-    fetchTimeoutMs
+    fetchTimeoutMs,
+    isEventPlan
   );
   emitLog(
     'Workhorse',
@@ -267,15 +359,10 @@ export async function runAgentTrio(
     sanitizedInput,
     { plan: draft1, deterministicIssues: deterministicIssuesDraft1, round: 1, isVerification: false },
     fetcher,
-    fetchTimeoutMs
+    fetchTimeoutMs,
+    isDevilsAdvocateReport
   );
-  emitLog(
-    'DevilsAdvocate',
-    'audit-1',
-    audit1.approved ? 'passed' : 'rejected',
-    `${audit1.approved ? 'Approved' : 'Rejected'} (Risk score: ${audit1.riskScore}/100) — ${audit1.verdict}`,
-    audit1
-  );
+  emitDevilsAdvocateResult(emitLog, 'audit-1', audit1);
 
   // 5. Bounded Revision Loop
   let currentPlan: EventPlan = draft1;
@@ -306,7 +393,8 @@ export async function runAgentTrio(
         audit: currentAudit,
       },
       fetcher,
-      fetchTimeoutMs
+      fetchTimeoutMs,
+      isReviseOutput
     );
 
     currentPlan = revised.plan;
@@ -350,15 +438,10 @@ export async function runAgentTrio(
         isVerification: true,
       },
       fetcher,
-      fetchTimeoutMs
+      fetchTimeoutMs,
+      isDevilsAdvocateReport
     );
-    emitLog(
-      'DevilsAdvocate',
-      stage,
-      currentAudit.approved ? 'passed' : 'rejected',
-      `${currentAudit.approved ? 'Approved' : 'Rejected'} (Risk score: ${currentAudit.riskScore}/100) — ${currentAudit.verdict}`,
-      currentAudit
-    );
+    emitDevilsAdvocateResult(emitLog, stage, currentAudit);
   }
 
   return {
@@ -396,20 +479,13 @@ export async function runChaosMode(
   options: AgentRunOptions = {}
 ): Promise<ChaosRunResult> {
   const fetchTimeoutMs = options.fetchTimeoutMs ?? AGENT_FETCH_TIMEOUT_MS;
-  const validation = validateEventInput(input);
-  if (!validation.valid) {
-    const details = Object.entries(validation.errors)
-      .map(([field, msg]) => `${field}: ${msg}`)
-      .join('; ');
-    throw new Error(`Invalid event input: ${details}`);
-  }
+  const sanitizedInput = validateOrThrowInput(input);
 
   const cleanScenario = sanitizeString(chaosScenario);
   if (cleanScenario.length < MIN_CHAOS_SCENARIO_LENGTH) {
     throw new Error(`Chaos scenario must be at least ${MIN_CHAOS_SCENARIO_LENGTH} characters.`);
   }
 
-  const sanitizedInput = validation.data;
   const logs: WarRoomLog[] = [];
   const emitLog = createLogFactory(logs, onLog);
 
@@ -430,7 +506,8 @@ export async function runChaosMode(
       chaosScenario: cleanScenario,
     },
     fetcher,
-    fetchTimeoutMs
+    fetchTimeoutMs,
+    isReviseOutput
   );
 
   const changesMade = Array.isArray(revised.changesMade) ? [...revised.changesMade] : [];
@@ -468,15 +545,10 @@ export async function runChaosMode(
       isVerification: true,
     },
     fetcher,
-    fetchTimeoutMs
+    fetchTimeoutMs,
+    isDevilsAdvocateReport
   );
-  emitLog(
-    'DevilsAdvocate',
-    'chaos-audit',
-    audit.approved ? 'passed' : 'rejected',
-    `${audit.approved ? 'Approved' : 'Rejected'} (Risk score: ${audit.riskScore}/100) — ${audit.verdict}`,
-    audit
-  );
+  emitDevilsAdvocateResult(emitLog, 'chaos-audit', audit);
 
   return {
     plan: revised.plan,

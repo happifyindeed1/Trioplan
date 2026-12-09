@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AuditDiffPanel } from '../components/AuditDiffPanel';
+import { SavedPlansPanel } from '../components/Header';
 import { PlanWorkspace } from '../components/PlanWorkspace';
 import { WarRoom } from '../components/WarRoom';
 import type { AgentRunResult, DevilsAdvocateReport, EventInput, EventPlan } from '../types/planner';
@@ -389,15 +390,19 @@ describe('AuditDiffPanel collapsible changes list', () => {
 });
 
 describe('WarRoom and Budget table WCAG 2.1 AA semantics', () => {
-  it('exposes aria-live="polite", aria-busy, and aria-expanded log toggle on WarRoom', () => {
-    const { rerender } = render(<WarRoom logs={[]} running={true} />);
-    const warRoomLog = document.getElementById('warroom-log')!;
-    const statusRegion = screen.getByRole('status');
+  it('exposes a single polite live region without aria-busy, toggles aria-expanded, and sets aria-busy on pipeline progress', () => {
+    const { container, rerender } = render(<WarRoom logs={[]} running={true} />);
+    const liveRegions = container.querySelectorAll('[aria-live="polite"]');
+    expect(liveRegions).toHaveLength(1);
 
+    const warRoomLog = document.getElementById('warroom-log')!;
+    expect(liveRegions[0]).toBe(warRoomLog);
     expect(warRoomLog.getAttribute('aria-live')).toBe('polite');
-    expect(warRoomLog.getAttribute('aria-busy')).toBe('true');
-    expect(statusRegion.getAttribute('aria-live')).toBe('polite');
-    expect(statusRegion.getAttribute('aria-busy')).toBe('true');
+    expect(warRoomLog.hasAttribute('aria-busy')).toBe(false);
+    expect(warRoomLog.closest('[aria-busy="true"]')).toBeNull();
+
+    const progressList = screen.getByRole('list', { name: 'Agent pipeline progress' });
+    expect(progressList.getAttribute('aria-busy')).toBe('true');
 
     const toggleLogBtn = screen.getByRole('button', { name: 'Collapse log' });
     expect(toggleLogBtn.getAttribute('aria-expanded')).toBe('true');
@@ -406,8 +411,32 @@ describe('WarRoom and Budget table WCAG 2.1 AA semantics', () => {
     expect(warRoomLog.hidden).toBe(true);
 
     rerender(<WarRoom logs={[]} running={false} />);
-    expect(warRoomLog.getAttribute('aria-busy')).toBe('false');
-    expect(statusRegion.getAttribute('aria-busy')).toBe('false');
+    expect(progressList.getAttribute('aria-busy')).toBe('false');
+  });
+
+  it('gives each SavedPlansPanel Open button a distinct aria-label including the plan title', () => {
+    const runs = [
+      { id: 'r1', savedAt: '2027-01-01T10:00:00.000Z', result: makeResult() },
+      {
+        id: 'r2',
+        savedAt: '2027-01-02T10:00:00.000Z',
+        result: { ...makeResult(), input: { ...baseInput, eventType: 'AI Summit' } },
+      },
+    ];
+    render(
+      <SavedPlansPanel
+        runs={runs}
+        activeId="r1"
+        running={false}
+        onLoad={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    );
+
+    const openButtons = screen.getAllByRole('button', { name: /^Open saved plan / });
+    expect(openButtons).toHaveLength(2);
+    expect(openButtons[0].getAttribute('aria-label')).toBe('Open saved plan College Tech Fest');
+    expect(openButtons[1].getAttribute('aria-label')).toBe('Open saved plan AI Summit');
   });
 
   it('renders semantic caption and scope="col" headers on the Budget Split table', () => {

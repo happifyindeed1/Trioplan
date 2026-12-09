@@ -10,6 +10,7 @@ import {
 import type { Currency, EventInput } from '../types/planner';
 import { validateEventInput } from '../validators/inputValidator';
 import { FOCUS_RING } from '../utils/format';
+import { isCurrency } from '../utils/guards';
 
 /** Props for the {@link EventForm} component. */
 export interface EventFormProps {
@@ -24,10 +25,6 @@ interface FormState {
   currency: Currency;
   guests: string;
   notes: string;
-}
-
-function isCurrency(value: string): value is Currency {
-  return (VALID_CURRENCIES as readonly string[]).includes(value);
 }
 
 function daysFromNow(days: number): string {

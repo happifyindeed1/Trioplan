@@ -38,31 +38,36 @@ export function App() {
 
   const refreshSaved = useCallback(() => setSaved(loadSavedRuns()), []);
 
-  const generate = useCallback(
-    async (input: EventInput) => {
+  const executeAgentRun = useCallback(
+    async <T,>(options: {
+      retry: () => void;
+      initialLogs: WarRoomLog[];
+      resetBeforeRun?: boolean;
+      fallbackError: string;
+      runTask: (onLog: (log: WarRoomLog) => void) => Promise<T>;
+      onSuccess: (output: T) => void;
+    }) => {
       if (runningRef.current) return;
       runningRef.current = true;
       const seq = ++runSeqRef.current;
-      retryRef.current = () => void generate(input);
+      retryRef.current = options.retry;
       setRunning(true);
       setError(null);
-      setLogs([]);
-      setResult(null);
-      setActiveId(null);
-      setPlanSessionKey((k) => k + 1);
+      setLogs(options.initialLogs);
+      if (options.resetBeforeRun) {
+        setResult(null);
+        setActiveId(null);
+        setPlanSessionKey((k) => k + 1);
+      }
       try {
-        const run = await runAgentTrio(input, (log) => {
+        const output = await options.runTask((log) => {
           if (runSeqRef.current === seq) setLogs((prev) => [...prev, log]);
         });
         if (runSeqRef.current !== seq) return;
-        setResult(run);
-        setLogs(run.logs);
-        const entry = saveRun(run);
-        setActiveId(entry?.id ?? null);
-        refreshSaved();
+        options.onSuccess(output);
       } catch (err) {
         if (runSeqRef.current === seq) {
-          setError(err instanceof Error ? err.message : 'Something went wrong while contacting the agents.');
+          setError(err instanceof Error ? err.message : options.fallbackError);
         }
       } finally {
         if (runSeqRef.current === seq) {
@@ -71,17 +76,34 @@ export function App() {
         }
       }
     },
-    [refreshSaved]
+    []
+  );
+
+  const generate = useCallback(
+    async (input: EventInput) => {
+      await executeAgentRun({
+        retry: () => void generate(input),
+        initialLogs: [],
+        resetBeforeRun: true,
+        fallbackError: 'Something went wrong while contacting the agents.',
+        runTask: (onLog) => runAgentTrio(input, onLog),
+        onSuccess: (run) => {
+          setResult(run);
+          setLogs(run.logs);
+          const entry = saveRun(run);
+          setActiveId(entry?.id ?? null);
+          refreshSaved();
+        },
+      });
+    },
+    [executeAgentRun, refreshSaved]
   );
 
   const chaos = useCallback(
     async (scenario: string, adjust?: ChaosAdjustment) => {
       if (!result || runningRef.current) return;
-      runningRef.current = true;
-      const seq = ++runSeqRef.current;
       const base = result;
       const baseId = activeId;
-      retryRef.current = () => void chaos(scenario, adjust);
       const input: EventInput = {
         ...base.input,
         budget: adjust?.budgetFactor
@@ -91,40 +113,30 @@ export function App() {
           ? Math.max(MIN_GUESTS, Math.min(MAX_GUESTS, Math.ceil(base.input.guests * adjust.guestsFactor)))
           : base.input.guests,
       };
-      setRunning(true);
-      setError(null);
-      setLogs(base.logs);
-      try {
-        const out = await runChaosMode(input, base.finalPlan, scenario, (log) => {
-          if (runSeqRef.current === seq) setLogs((prev) => [...prev, log]);
-        });
-        if (runSeqRef.current !== seq) return;
-        const next: AgentRunResult = {
-          ...base,
-          input,
-          finalPlan: out.plan,
-          finalAudit: out.audit,
-          deterministicIssuesFinal: out.deterministicIssues,
-          changesMade: [...base.changesMade, ...out.changesMade.map((c) => `Chaos: ${c}`)],
-          logs: [...base.logs, ...out.logs],
-        };
-        setResult(next);
-        setLogs(next.logs);
-        const entry = saveRun(next, baseId ?? undefined);
-        setActiveId(entry?.id ?? baseId);
-        refreshSaved();
-      } catch (err) {
-        if (runSeqRef.current === seq) {
-          setError(err instanceof Error ? err.message : 'Chaos stress-test failed.');
-        }
-      } finally {
-        if (runSeqRef.current === seq) {
-          runningRef.current = false;
-          setRunning(false);
-        }
-      }
+      await executeAgentRun({
+        retry: () => void chaos(scenario, adjust),
+        initialLogs: base.logs,
+        fallbackError: 'Chaos stress-test failed.',
+        runTask: (onLog) => runChaosMode(input, base.finalPlan, scenario, onLog),
+        onSuccess: (out) => {
+          const next: AgentRunResult = {
+            ...base,
+            input,
+            finalPlan: out.plan,
+            finalAudit: out.audit,
+            deterministicIssuesFinal: out.deterministicIssues,
+            changesMade: [...base.changesMade, ...out.changesMade.map((c) => `Chaos: ${c}`)],
+            logs: [...base.logs, ...out.logs],
+          };
+          setResult(next);
+          setLogs(next.logs);
+          const entry = saveRun(next, baseId ?? undefined);
+          setActiveId(entry?.id ?? baseId);
+          refreshSaved();
+        },
+      });
     },
-    [result, activeId, refreshSaved]
+    [executeAgentRun, result, activeId, refreshSaved]
   );
 
   const toggleChecklist = (itemId: string, completed: boolean) => {

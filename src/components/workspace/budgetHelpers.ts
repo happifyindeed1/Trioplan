@@ -1,5 +1,6 @@
 import type { BudgetItem, Currency, EventInput, PlanMetrics } from '../../types/planner';
 import { formatMoneyPlain } from '../../utils/format';
+import { sumPositiveCosts } from '../../validators/planValidator';
 
 const CATEGORY_COLORS = [
   'bg-teal-800',
@@ -36,7 +37,7 @@ export function computeCategoryBreakdown(budgetSplit: BudgetItem[]): CategorySli
     totals.set(category, (totals.get(category) ?? 0) + row.estimatedCost);
   }
   const entries = [...totals.entries()].sort((a, b) => b[1] - a[1]);
-  const totalPositive = entries.reduce((sum, [, amount]) => sum + amount, 0);
+  const totalPositive = sumPositiveCosts(budgetSplit);
   return entries.map(([category, amount], idx) => ({
     category,
     amount,
@@ -62,6 +63,11 @@ export function formatBreakdownAriaLabel(breakdown: CategorySlice[]): string {
 
 /**
  * Constructs a descriptive Chaos Mode prompt when inline user edits exceed the event budget.
+ *
+ * @param metrics Current computed plan metrics including totalAllocated and remainingBudget.
+ * @param budget Maximum target budget from the event brief.
+ * @param currency ISO currency code for formatting amounts.
+ * @returns Descriptive scenario prompt for Devil's Advocate / Revise.
  */
 export function buildBudgetOverflowScenario(
   metrics: PlanMetrics,

@@ -1,17 +1,7 @@
 import { useMemo } from 'react';
-import { REQUIRED_CHECKLIST_PHASES } from '../../constants/config';
+import { CHECKLIST_PHASES } from '../../constants/config';
 import type { ChecklistItem } from '../../types/planner';
 import { FOCUS_RING } from '../../utils/format';
-
-const PHASE_LABELS: Record<ChecklistItem['phase'], string> = {
-  'pre-event': 'Pre-event',
-  'day-of': 'Day-of',
-  'post-event': 'Post-event',
-};
-
-const PHASES: { key: ChecklistItem['phase']; label: string }[] = REQUIRED_CHECKLIST_PHASES.map(
-  (key) => ({ key, label: PHASE_LABELS[key] })
-);
 
 /** Props for the {@link ChecklistTab} panel component. */
 export interface ChecklistTabProps {
@@ -25,9 +15,9 @@ export interface ChecklistTabProps {
  */
 export function ChecklistTab({ checklist, active, onToggleChecklist }: ChecklistTabProps) {
   const checklistGroups = useMemo(() => {
-    const knownPhases = new Set<string>(PHASES.map((p) => p.key));
+    const knownPhases = new Set<string>(CHECKLIST_PHASES.map((p) => p.key));
     const groups: { key: string; label: string; items: ChecklistItem[] }[] = [];
-    for (const phase of PHASES) {
+    for (const phase of CHECKLIST_PHASES) {
       const items = checklist.filter((c) => c.phase === phase.key);
       if (items.length > 0) groups.push({ key: phase.key, label: phase.label, items });
     }

@@ -1,6 +1,7 @@
 import { ICS_MAX_LINE_OCTETS, ICS_SLUG_MAX_LENGTH } from '../constants/config';
 import type { EventInput, EventPlan, ScheduleItem } from '../types/planner';
 import { parseTimeToMinutes } from '../validators/planValidator';
+import { toSafeSlug } from './format';
 
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const utf8Encoder = new TextEncoder();
@@ -75,16 +76,6 @@ function foldIcsLine(line: string): string {
   return chunks.join('\r\n');
 }
 
-function toSafeSlug(value: string, fallback: string): string {
-  return (
-    value
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, ICS_SLUG_MAX_LENGTH) || fallback
-  );
-}
-
 /**
  * Generates an RFC 5545 .ics calendar document from an EventPlan schedule and EventInput date.
  *
@@ -95,7 +86,7 @@ function toSafeSlug(value: string, fallback: string): string {
 export function generateIcsContent(plan: EventPlan, input: EventInput): string {
   const dateCompact = extractCompactDate(input.date);
   const dtStamp = formatUtcTimestamp(new Date());
-  const eventSlug = toSafeSlug(input.eventType, 'event');
+  const eventSlug = toSafeSlug(input.eventType, ICS_SLUG_MAX_LENGTH, 'event');
 
   const rawLines: string[] = [
     'BEGIN:VCALENDAR',
@@ -125,7 +116,7 @@ export function generateIcsContent(plan: EventPlan, input: EventInput): string {
     validSorted.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin || a.idx - b.idx);
 
     validSorted.forEach(({ item, idx, startMin, endMin }) => {
-      const safeId = toSafeSlug(item.id, `slot-${idx}`);
+      const safeId = toSafeSlug(item.id, ICS_SLUG_MAX_LENGTH, `slot-${idx}`);
       const descParts: string[] = [`Event: ${input.eventType}`];
       if (item.owner.trim()) {
         descParts.push(`Owner: ${item.owner.trim()}`);

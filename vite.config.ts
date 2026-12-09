@@ -87,7 +87,7 @@ function createTrioplanApiPlugin(env: Record<string, string>): Plugin {
           if (tooLarge) {
             sendJson(res, 413, {
               ok: false,
-              error: 'Request payload exceeds 100KB limit.',
+              error: `Request payload exceeds ${Math.round(MAX_BODY_BYTES / 1024)}KB limit.`,
             });
             return;
           }

@@ -18,7 +18,7 @@ Every candidate plan is checked by pure TypeScript math and interval validators 
 flowchart TD
   U["User Event Brief & Chaos Controls"] --> O["Client Orchestrator (src/agents/orchestrator.ts)"]
   O -->|"1. mastermind / 2. workhorse / 4. devils_advocate / 5. revise"| P["POST /api/agent Serverless Proxy (api/agent.ts)"]
-  P --> V["Payload Limit, Action, Input & Chaos Sanitization (server/agentHandler.ts)"]
+  P --> V["Payload Limit, Action, Input & Chaos Sanitization (api/agent.ts)"]
   V -->|"x-goog-api-key header + JSON mode"| M1["Primary Model (GEMINI_MODEL, default gemini-3.8-flash)"]
   M1 -->|"HTTP 429 or 503 + 500ms backoff"| M2["Fallback Hop 1 (gemini-4-hydrogen)"]
   M2 -->|"HTTP 429 or 503 + 500ms backoff"| M3["Fallback Hop 2 (gemini-3.5-flash-lite)"]
@@ -52,7 +52,7 @@ flowchart TD
 - **Chaos Mode Stress-Testing:** Inject one-click disruptions (`Cut Budget by 20%`, `+30% Extra Guests`, `Chief Guest Delayed 45m`) or custom scenarios to adapt and re-audit the verified plan live.
 - **Export & Local Persistence:** Export verified plans as Markdown (`.md`), full JSON (`.json`), RFC 5545 Calendar (`.ics`), or print-ready PDF (`window.print()`), with up to 10 latest runs persisted in `localStorage` including interactive checklist state.
 - **WCAG AA Accessibility:** Skip link, semantic landmarks (`header`, `main`, `footer`), `<label htmlFor>` + `aria-describedby` on all inputs, keyboard-navigable WAI-ARIA tabs (`ArrowLeft`, `ArrowRight`, `Home`, `End`), reduced-motion support, and visible focus rings.
-- **Resilient Free-Tier Model Fallback:** Automatically retries HTTP `429`/`503` responses with a 500ms backoff across `[primaryModel, 'gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']` (deduplicated, max 2 fallback hops, 25s per attempt, 55s total timeout budget within Vercel's 60s limit).
+- **Resilient Free-Tier Model Fallback:** Automatically retries HTTP `429`/`503` responses with a 500ms backoff across `[primaryModel, 'gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']` (deduplicated, max 2 fallback hops, 28s per attempt, 55s total timeout budget within Vercel's 60s limit).
 
 ---
 
@@ -92,7 +92,7 @@ Vite serves the React frontend and mounts `/api/agent` locally via the `trioplan
 
 ## Verification & Tests
 
-Run strict TypeScript checking, ESLint (`--max-warnings 0`), the Vitest unit & UI/a11y test suite (80 tests across 9 files), and the production build:
+Run strict TypeScript checking, ESLint (`--max-warnings 0`), the Vitest unit & UI/a11y test suite (83 tests across 9 files), and the production build:
 
 ```bash
 npm run typecheck
@@ -140,6 +140,13 @@ Test suites in `src/tests/`:
    ```bash
    npx vercel --prod
    ```
+
+---
+
+> **Note:** Below is the Attempt 1 historical build prompt log (see [`PROMPTS.md`](./PROMPTS.md) for current production prompts; current code uses `api/agent.ts` and `maxDuration = 60`).
+
+<details>
+<summary>Historical Prompt Log (Prompts Used)</summary>
 
    PROMPTS USED 
    Build Phase 1 (Core Engine, Serverless API, Deterministic Validator, Security & Unit Tests) for "TrioPlan", an AI Event Planner web app implementing a 3-agent team (Mastermind, Workhorse, Devil's Advocate).
@@ -419,3 +426,5 @@ HARD DEPLOYMENT GUARDRAILS:
 
 FINAL CHECK
 Run `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` until all 4 pass with exit code 0. Confirm `api/agent.ts` has zero relative runtime imports.
+
+</details>

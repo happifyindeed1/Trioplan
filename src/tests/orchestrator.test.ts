@@ -475,4 +475,41 @@ describe('orchestrator', () => {
     ).rejects.toThrow(/timed out/i);
     expect(mastermindAttempts).toBe(2);
   });
+
+  it('retries once on malformed AI response shape and fails cleanly if retry also has invalid shape', async () => {
+    let mastermindCalls = 0;
+    const recoverFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body)) as { action: AgentAction };
+      switch (parsed.action) {
+        case 'mastermind':
+          mastermindCalls += 1;
+          if (mastermindCalls === 1) {
+            return jsonResponse({ ok: true, data: { unexpected: true } });
+          }
+          return jsonResponse({ ok: true, data: mastermindMock });
+        case 'workhorse':
+          return jsonResponse({ ok: true, data: makePlan(45000) });
+        case 'devils_advocate':
+          return jsonResponse({
+            ok: true,
+            data: { approved: true, riskScore: 14, verdict: 'OK', issuesFound: [], strengths: [] },
+          });
+        default:
+          throw new Error(`Unexpected action ${parsed.action}`);
+      }
+    });
+
+    const recovered = await runAgentTrio(validInput, undefined, recoverFetch);
+    expect(mastermindCalls).toBe(2);
+    expect(recovered.finalAudit.approved).toBe(true);
+
+    const alwaysMalformedFetch = vi.fn(async () =>
+      jsonResponse({ ok: true, data: { unexpected: true } })
+    );
+
+    await expect(runAgentTrio(validInput, undefined, alwaysMalformedFetch)).rejects.toThrow(
+      /unexpected response shape/i
+    );
+    expect(alwaysMalformedFetch).toHaveBeenCalledTimes(2);
+  });
 });
