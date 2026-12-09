@@ -4,7 +4,13 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import handler, {
+  GEMINI_ATTEMPT_TIMEOUT_MS,
+  GEMINI_MAX_OUTPUT_TOKENS,
+  GEMINI_TOTAL_TIMEOUT_MS,
+  handleAgentRequest,
   MAX_BODY_BYTES,
+  maxDuration,
+  RETRY_BACKOFF_MS,
   type VercelNodeRequest,
   type VercelNodeResponse,
 } from '../../api/agent';
@@ -202,5 +208,139 @@ describe('api/agent default Vercel handler', () => {
     } finally {
       consoleSpy.mockRestore();
     }
+  });
+
+  it('configures 60s maxDuration, 25s attempt timeout, 55s total timeout, and 4096 maxOutputTokens', () => {
+    expect(maxDuration).toBe(60);
+    expect(GEMINI_ATTEMPT_TIMEOUT_MS).toBe(25_000);
+    expect(GEMINI_TOTAL_TIMEOUT_MS).toBe(55_000);
+    expect(GEMINI_MAX_OUTPUT_TOKENS).toBe(4096);
+  });
+
+  it('sends maxOutputTokens: 4096 and concise revision guidance to Gemini', async () => {
+    let sentBody = '';
+    const mockFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sentBody = String(init?.body ?? '');
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: '{"plan":{"schedule":[],"budgetSplit":[],"checklist":[],"summary":"ok"},"changesMade":["Tightened budget"]}',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const res = await handleAgentRequest(
+      {
+        method: 'POST',
+        rawBody: JSON.stringify({
+          action: 'revise',
+          input: {
+            eventType: 'Design Workshop',
+            date: '2026-07-15',
+            budget: 15000,
+            guests: 30,
+            currency: 'USD',
+          },
+          payload: {
+            previousPlan: { schedule: [], budgetSplit: [], checklist: [], summary: 's' },
+            deterministicIssues: [],
+          },
+        }),
+      },
+      { apiKey: 'test-key-123456' },
+      mockFetch
+    );
+
+    expect(res.status).toBe(200);
+    const parsedRequest = JSON.parse(sentBody) as {
+      generationConfig?: { maxOutputTokens?: number };
+      systemInstruction?: { parts?: Array<{ text?: string }> };
+      contents?: Array<{ parts?: Array<{ text?: string }> }>;
+    };
+    expect(parsedRequest.generationConfig?.maxOutputTokens).toBe(4096);
+    expect(parsedRequest.systemInstruction?.parts?.[0]?.text).toContain('concise (1 short sentence each)');
+    expect(parsedRequest.contents?.[0]?.parts?.[0]?.text).toContain('concise (1 short sentence each)');
+  });
+
+  it('falls back to the next model on AbortError timeout and returns 504 only if all models time out', async () => {
+    const calledUrls: string[] = [];
+    const sleepSpy = vi.fn(async () => undefined);
+
+    const fallbackFetch = vi.fn(async (url: string | URL | Request) => {
+      calledUrls.push(String(url));
+      if (calledUrls.length === 1) {
+        const abortErr = new Error('The operation was aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: '{"eventSummary":"Recovered","strategyNotes":"Fast","budgetGuidelines":[],"tasks":[]}',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const validBody = JSON.stringify({
+      action: 'mastermind',
+      input: {
+        eventType: 'Design Workshop',
+        date: '2026-07-15',
+        budget: 15000,
+        guests: 30,
+        currency: 'USD',
+      },
+    });
+
+    const okRes = await handleAgentRequest(
+      { method: 'POST', rawBody: validBody },
+      { apiKey: 'test-key-123456', model: 'gemini-3.8-flash' },
+      fallbackFetch,
+      { sleep: sleepSpy }
+    );
+
+    expect(okRes.status).toBe(200);
+    expect(sleepSpy).toHaveBeenCalledTimes(1);
+    expect(sleepSpy).toHaveBeenCalledWith(RETRY_BACKOFF_MS);
+    expect(calledUrls).toEqual([
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent',
+    ]);
+
+    const allTimeoutFetch = vi.fn(async () => {
+      const abortErr = new Error('Timed out');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    });
+
+    const timeoutRes = await handleAgentRequest(
+      { method: 'POST', rawBody: validBody },
+      { apiKey: 'test-key-123456', model: 'gemini-3.8-flash' },
+      allTimeoutFetch,
+      { sleep: vi.fn(async () => undefined) }
+    );
+
+    expect(timeoutRes.status).toBe(504);
+    expect(allTimeoutFetch).toHaveBeenCalledTimes(3);
   });
 });

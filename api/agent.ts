@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AgentAction, Currency, EventInput } from '../src/types/planner';
 
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 export const MAX_BODY_BYTES = 100 * 1024;
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
@@ -12,8 +12,9 @@ export const FALLBACK_GEMINI_MODELS = [
 ] as const;
 export const MAX_FALLBACK_HOPS = 2;
 export const RETRY_BACKOFF_MS = 500;
-export const GEMINI_ATTEMPT_TIMEOUT_MS = 12_000;
-export const GEMINI_TOTAL_TIMEOUT_MS = 27_000;
+export const GEMINI_ATTEMPT_TIMEOUT_MS = 25_000;
+export const GEMINI_TOTAL_TIMEOUT_MS = 55_000;
+export const GEMINI_MAX_OUTPUT_TOKENS = 4096;
 
 const MIN_CHAOS_SCENARIO_LENGTH = 3;
 const MAX_CHAOS_SCENARIO_LENGTH = 500;
@@ -316,6 +317,7 @@ Rules:
 - Keep all schedule startTime/endTime in strict 24h "HH:MM" format with endTime > startTime, ZERO overlaps, and breaks/buffers breaking up stretches > 180 minutes.
 - Maintain checklist coverage across all 3 phases ("pre-event", "day-of", "post-event").
 - Populate "changesMade" with specific, concrete descriptions of every modification made compared to the previous plan.
+- Keep all notes, rationales, summary, and changesMade crisp and concise (1 short sentence each) so the revised JSON stays compact and fast to generate.
 
 Required JSON Schema (ReviseOutput):
 {
@@ -443,7 +445,7 @@ function buildAgentPrompt(
           deterministicIssues,
           null,
           2
-        )}${auditSection}${chaosSection}\n\nProduce the revised { "plan": EventPlan, "changesMade": string[] } JSON now.`,
+        )}${auditSection}${chaosSection}\n\nProduce the revised { "plan": EventPlan, "changesMade": string[] } JSON now. Keep item notes, rationales, summary, and changesMade concise (1 short sentence each).`,
       };
     }
   }
@@ -478,6 +480,15 @@ function redactSecret(text: string, secret?: string): string {
     return text;
   }
   return text.split(secret).join('[REDACTED]');
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'AbortError'
+  );
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -673,6 +684,7 @@ export async function handleAgentRequest(
     generationConfig: {
       responseMimeType: 'application/json',
       temperature: 0.4,
+      maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
     },
   });
 
@@ -775,7 +787,11 @@ export async function handleAgentRequest(
         body: { ok: true, data: parsedData },
       };
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
+      if (isAbortError(err)) {
+        if (attemptIndex < modelsToTry.length - 1 && deadline - Date.now() > retryBackoffMs + 500) {
+          await sleep(retryBackoffMs);
+          continue;
+        }
         return {
           status: 504,
           body: { ok: false, error: 'AI service request timed out. Please retry shortly.' },

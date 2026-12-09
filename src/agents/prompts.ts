@@ -107,6 +107,7 @@ Rules:
 - Keep all schedule startTime/endTime in strict 24h "HH:MM" format with endTime > startTime, ZERO overlaps, and breaks/buffers breaking up stretches > 180 minutes.
 - Maintain checklist coverage across all 3 phases ("pre-event", "day-of", "post-event").
 - Populate "changesMade" with specific, concrete descriptions of every modification made compared to the previous plan.
+- Keep all notes, rationales, summary, and changesMade crisp and concise (1 short sentence each) so the revised JSON stays compact and fast to generate.
 
 Required JSON Schema (ReviseOutput):
 {
@@ -234,7 +235,7 @@ export function buildAgentPrompt(
           deterministicIssues,
           null,
           2
-        )}${auditSection}${chaosSection}\n\nProduce the revised { "plan": EventPlan, "changesMade": string[] } JSON now.`,
+        )}${auditSection}${chaosSection}\n\nProduce the revised { "plan": EventPlan, "changesMade": string[] } JSON now. Keep item notes, rationales, summary, and changesMade concise (1 short sentence each).`,
       };
     }
   }

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MAX_REVISIONS, runAgentTrio, runChaosMode } from '../agents/orchestrator';
+import {
+  AGENT_FETCH_TIMEOUT_MS,
+  MAX_REVISIONS,
+  MAX_TIMEOUT_RETRIES,
+  runAgentTrio,
+  runChaosMode,
+} from '../agents/orchestrator';
 import type {
   AgentAction,
   DevilsAdvocateReport,
@@ -352,5 +358,121 @@ describe('orchestrator', () => {
       )
     ).rejects.toThrow(/Invalid event input/);
     expect(spyFetch).not.toHaveBeenCalled();
+  });
+
+  it('uses >= 55s fetch timeout and performs 1 silent retry when revision-1 returns HTTP 504', async () => {
+    expect(AGENT_FETCH_TIMEOUT_MS).toBeGreaterThanOrEqual(55_000);
+    expect(MAX_TIMEOUT_RETRIES).toBe(1);
+
+    const draft1 = makePlan(55000, 'Over budget draft');
+    const revisedPlan = makePlan(45000, 'Fixed after 504 retry');
+    const rejectedAudit: DevilsAdvocateReport = {
+      approved: false,
+      riskScore: 72,
+      verdict: 'Over budget.',
+      issuesFound: [
+        {
+          severity: 'critical',
+          category: 'budget',
+          issue: 'Exceeds budget',
+          requiredFix: 'Trim catering',
+        },
+      ],
+      strengths: [],
+    };
+    const approvedAudit: DevilsAdvocateReport = {
+      approved: true,
+      riskScore: 16,
+      verdict: 'Approved.',
+      issuesFound: [],
+      strengths: ['On budget'],
+    };
+
+    let auditCalls = 0;
+    let reviseCalls = 0;
+    const mockFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      expect(init?.signal).toBeDefined();
+      const parsed = JSON.parse(String(init?.body)) as { action: AgentAction };
+      switch (parsed.action) {
+        case 'mastermind':
+          return jsonResponse({ ok: true, data: mastermindMock });
+        case 'workhorse':
+          return jsonResponse({ ok: true, data: draft1 });
+        case 'devils_advocate': {
+          auditCalls += 1;
+          return jsonResponse({ ok: true, data: auditCalls === 1 ? rejectedAudit : approvedAudit });
+        }
+        case 'revise': {
+          reviseCalls += 1;
+          if (reviseCalls === 1) {
+            return new Response('FUNCTION_INVOCATION_TIMEOUT', { status: 504 });
+          }
+          return jsonResponse({
+            ok: true,
+            data: { plan: revisedPlan, changesMade: ['Trimmed catering to fit budget'] },
+          });
+        }
+      }
+    });
+
+    const result = await runAgentTrio(validInput, undefined, mockFetch);
+
+    expect(reviseCalls).toBe(2);
+    expect(result.revisionsUsed).toBe(1);
+    expect(result.finalPlan).toEqual(revisedPlan);
+    expect(result.finalAudit.approved).toBe(true);
+    expect(result.logs.filter((l) => l.stage === 'revision-1' && l.agent === 'Workhorse')).toHaveLength(2);
+  });
+
+  it('silently retries once on client-side fetch AbortError timeout and fails if retry also times out', async () => {
+    let callCount = 0;
+    const recoverOnSecondTryFetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const abortErr = new Error('Aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          });
+        });
+      }
+      const parsed = JSON.parse(String(init?.body)) as { action: AgentAction };
+      if (parsed.action === 'mastermind') {
+        return Promise.resolve(jsonResponse({ ok: true, data: mastermindMock }));
+      }
+      if (parsed.action === 'workhorse') {
+        return Promise.resolve(jsonResponse({ ok: true, data: makePlan(45000) }));
+      }
+      return Promise.resolve(
+        jsonResponse({
+          ok: true,
+          data: { approved: true, riskScore: 12, verdict: 'OK', issuesFound: [], strengths: [] },
+        })
+      );
+    });
+
+    const recovered = await runAgentTrio(validInput, undefined, recoverOnSecondTryFetch, {
+      fetchTimeoutMs: 20,
+    });
+    expect(recovered.finalAudit.approved).toBe(true);
+    expect(callCount).toBe(4); // 1 aborted mastermind + 1 retried mastermind + 1 workhorse + 1 audit
+
+    let mastermindAttempts = 0;
+    const alwaysHangFetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+      mastermindAttempts += 1;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const abortErr = new Error('Aborted');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        });
+      });
+    });
+
+    await expect(
+      runAgentTrio(validInput, undefined, alwaysHangFetch, { fetchTimeoutMs: 20 })
+    ).rejects.toThrow(/timed out/i);
+    expect(mastermindAttempts).toBe(2);
   });
 });

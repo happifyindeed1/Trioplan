@@ -14,8 +14,14 @@ import { sanitizeString, validateEventInput } from '../validators/inputValidator
 import { validatePlan } from '../validators/planValidator';
 
 export const MAX_REVISIONS = 2;
+export const AGENT_FETCH_TIMEOUT_MS = 58_000;
+export const MAX_TIMEOUT_RETRIES = 1;
 
 const API_ENDPOINT = '/api/agent';
+
+export interface AgentRunOptions {
+  fetchTimeoutMs?: number;
+}
 
 interface AgentApiSuccess<T> {
   ok: true;
@@ -56,40 +62,98 @@ function createLogFactory(
   };
 }
 
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'AbortError'
+  );
+}
+
 async function callAgentEndpoint<T>(
   action: AgentAction,
   input: EventInput,
   payload: Record<string, unknown> | undefined,
-  fetcher: typeof fetch
+  fetcher: typeof fetch,
+  timeoutMs: number = AGENT_FETCH_TIMEOUT_MS
 ): Promise<T> {
-  const response = await fetcher(API_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      action,
-      input,
-      ...(payload !== undefined ? { payload } : {}),
-    }),
+  const requestBody = JSON.stringify({
+    action,
+    input,
+    ...(payload !== undefined ? { payload } : {}),
   });
 
-  let parsed: AgentApiResponse<T>;
-  try {
-    parsed = (await response.json()) as AgentApiResponse<T>;
-  } catch {
-    throw new Error(`Agent API (${action}) returned invalid JSON (HTTP ${response.status}).`);
+  for (let attempt = 0; attempt <= MAX_TIMEOUT_RETRIES; attempt += 1) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetcher(API_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        signal: controller.signal,
+        body: requestBody,
+      });
+
+      if (response.status === 504 || response.status === 408) {
+        if (attempt < MAX_TIMEOUT_RETRIES) {
+          continue;
+        }
+        let timeoutError = `Agent API (${action}) timed out (HTTP ${response.status}). Please retry shortly.`;
+        try {
+          const parsedTimeout = (await response.json()) as AgentApiResponse<T>;
+          if (parsedTimeout && !parsedTimeout.ok && parsedTimeout.error) {
+            timeoutError = parsedTimeout.error;
+          }
+        } catch {
+          // Ignore non-JSON gateway timeout responses
+        }
+        throw new Error(timeoutError);
+      }
+
+      let parsed: AgentApiResponse<T>;
+      try {
+        parsed = (await response.json()) as AgentApiResponse<T>;
+      } catch {
+        throw new Error(`Agent API (${action}) returned invalid JSON (HTTP ${response.status}).`);
+      }
+
+      if (!response.ok || !parsed || !parsed.ok) {
+        const errorMessage =
+          parsed && !parsed.ok && parsed.error
+            ? parsed.error
+            : `Agent API (${action}) failed with HTTP ${response.status}.`;
+        if (/timed?\s*out/i.test(errorMessage) && attempt < MAX_TIMEOUT_RETRIES) {
+          continue;
+        }
+        throw new Error(errorMessage);
+      }
+
+      return parsed.data;
+    } catch (err) {
+      const isTimeoutErr =
+        isAbortError(err) || (err instanceof Error && /timed?\s*out/i.test(err.message));
+      if (isTimeoutErr) {
+        if (attempt < MAX_TIMEOUT_RETRIES) {
+          continue;
+        }
+        if (isAbortError(err)) {
+          throw new Error(
+            `Agent API (${action}) timed out after ${Math.round(timeoutMs / 1000)}s. Please retry shortly.`,
+            { cause: err }
+          );
+        }
+      }
+      throw err;
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 
-  if (!response.ok || !parsed || !parsed.ok) {
-    const errorMessage =
-      parsed && !parsed.ok && parsed.error
-        ? parsed.error
-        : `Agent API (${action}) failed with HTTP ${response.status}.`;
-    throw new Error(errorMessage);
-  }
-
-  return parsed.data;
+  throw new Error(`Agent API (${action}) timed out. Please retry shortly.`);
 }
 
 function hasCriticalDeterministicIssues(issues: DeterministicIssue[]): boolean {
@@ -111,8 +175,10 @@ function summarizeDeterministic(issues: DeterministicIssue[]): string {
 export async function runAgentTrio(
   input: EventInput,
   onLog?: (log: WarRoomLog) => void,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  options: AgentRunOptions = {}
 ): Promise<AgentRunResult> {
+  const fetchTimeoutMs = options.fetchTimeoutMs ?? AGENT_FETCH_TIMEOUT_MS;
   const validation = validateEventInput(input);
   if (!validation.valid) {
     const details = Object.entries(validation.errors)
@@ -127,7 +193,13 @@ export async function runAgentTrio(
 
   // 1. Mastermind
   emitLog('Mastermind', 'strategy', 'running', 'Decomposing event brief into strategy and budget guidelines.');
-  const mastermind = await callAgentEndpoint<MastermindOutput>('mastermind', sanitizedInput, undefined, fetcher);
+  const mastermind = await callAgentEndpoint<MastermindOutput>(
+    'mastermind',
+    sanitizedInput,
+    undefined,
+    fetcher,
+    fetchTimeoutMs
+  );
   emitLog(
     'Mastermind',
     'strategy',
@@ -138,7 +210,13 @@ export async function runAgentTrio(
 
   // 2. Workhorse Draft 1
   emitLog('Workhorse', 'draft-1', 'running', 'Drafting initial schedule, itemized budget, and 3-phase checklist.');
-  const draft1 = await callAgentEndpoint<EventPlan>('workhorse', sanitizedInput, { mastermind }, fetcher);
+  const draft1 = await callAgentEndpoint<EventPlan>(
+    'workhorse',
+    sanitizedInput,
+    { mastermind },
+    fetcher,
+    fetchTimeoutMs
+  );
   emitLog(
     'Workhorse',
     'draft-1',
@@ -164,7 +242,8 @@ export async function runAgentTrio(
     'devils_advocate',
     sanitizedInput,
     { plan: draft1, deterministicIssues: deterministicIssuesDraft1, round: 1, isVerification: false },
-    fetcher
+    fetcher,
+    fetchTimeoutMs
   );
   emitLog(
     'DevilsAdvocate',
@@ -202,7 +281,8 @@ export async function runAgentTrio(
         deterministicIssues: currentDeterministicIssues,
         audit: currentAudit,
       },
-      fetcher
+      fetcher,
+      fetchTimeoutMs
     );
 
     currentPlan = revised.plan;
@@ -245,7 +325,8 @@ export async function runAgentTrio(
         round: revisionsUsed + 1,
         isVerification: true,
       },
-      fetcher
+      fetcher,
+      fetchTimeoutMs
     );
     emitLog(
       'DevilsAdvocate',
@@ -279,8 +360,10 @@ export async function runChaosMode(
   currentPlan: EventPlan,
   chaosScenario: string,
   onLog?: (log: WarRoomLog) => void,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  options: AgentRunOptions = {}
 ): Promise<ChaosRunResult> {
+  const fetchTimeoutMs = options.fetchTimeoutMs ?? AGENT_FETCH_TIMEOUT_MS;
   const validation = validateEventInput(input);
   if (!validation.valid) {
     const details = Object.entries(validation.errors)
@@ -314,7 +397,8 @@ export async function runChaosMode(
       deterministicIssues: baselineIssues,
       chaosScenario: cleanScenario,
     },
-    fetcher
+    fetcher,
+    fetchTimeoutMs
   );
 
   const changesMade = Array.isArray(revised.changesMade) ? [...revised.changesMade] : [];
@@ -351,7 +435,8 @@ export async function runChaosMode(
       chaosScenario: cleanScenario,
       isVerification: true,
     },
-    fetcher
+    fetcher,
+    fetchTimeoutMs
   );
   emitLog(
     'DevilsAdvocate',
